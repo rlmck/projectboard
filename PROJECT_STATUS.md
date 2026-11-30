@@ -64,7 +64,7 @@ Newest first, the 3 newest only (older: `docs/log/`). Each entry: date, which si
 
 - **2026-11-30, Claude Code (no benchmarking your own problem).**
   - **Changed:** db/51 trigger `problems_guard_own_benchmark`: an admin (super admin too) changing the flag on a problem they set gets `own_benchmark`; the ⋮ item is greyed with "Another admin needs to benchmark your own climb." Old TODO 11 done; Phase 13 note. Wall unchanged (no sign-in).
-  - **Tested:** db/51 test (fails without it, passes with); build; Chrome: own vs other's menu.
+  - **Tested:** db/51 test; build; Chrome: own vs other's menu.
   - **Live:** `74a0d38`, app `pb-f32d704efc`. No Pi change.
   - **Left:** Ross's phone check (as Pablo, and Baz).
 
