@@ -49,6 +49,7 @@ PWA (phone, later the wall kiosk) ──HTTPS POST──▶ Supabase Realtime �
   3. `channel.httpSend('cast_problem', payload, { timeout: 10000 })`: one HTTPS POST to Realtime's broadcast endpoint. `apikey` is the public anon key (`app/state.js`), and `Authorization` carries the user's access token when supabase-js has one. Guests can cast.
 - **What the user sees:** a 202 from Realtime → "Cast: <name>" (or "Mirror cast"). An error or timeout → "Cast failed — check connection". **Success means Supabase accepted the message, not that a Pi received it.**
 - The app never subscribes to the channel and holds no WebSocket, except while someone is setting a problem with the live preview on (§9.4).
+- **After a send Realtime accepted** (30 Nov 2026): `castByName` calls `count_cast(problem_name)` (db/50), one more on that problem's count for the list's Most cast sort (counts only; at most 3 a problem a minute; both orientations are one count), and, for a signed-in member, `logCast` (db/34). Neither changes the broadcast; a failure of either never fails the cast. Circuits, `show_circuit` and `preview_holds` are never counted.
 - **Other senders:** `tools/cast-test.html` ("Run checks", fake names `~cast-test-A` and `~cast-test-B`). Being a public channel, any client with the anon key can send.
 
 ## 5. Listener: the Pi
@@ -359,6 +360,7 @@ Names stay clean (no grade), trimmed, 1–60 characters, unique ignoring case in
 
 ## Change history
 
+- **2026-11-30, Claude Code:** §4: after a problem cast Realtime accepted, the app counts it (`count_cast`, db/50) for the Most cast sort. No change to the channel, event or payload.
 - **2026-11-16, Claude Code (cast wakes the board):** §5. A problem cast, circuit cast or circuit view at night wakes the board for `CAST_WAKE_MIN` minutes (30; the listener writes `/var/lib/projectboard/cache/cast-wake-until`, which `mode.py` reads like the stay-on override, so the screen comes on too), and each one while woken extends it. Previews still don't wake it. No events, fields or payloads changed.
 
 - **2026-11-16, Claude Code (review fix session 13, PI-10):** §5 (the holds table; the idle default is Wave). A cast, circuit, circuit view or preview naming a hold id the loaded `holds` table hasn't got makes the listener re-read the table at once (at most once a minute) instead of at the next 10-minute read: that message shows without the new hold, the next one has it. No events, fields or payloads changed.

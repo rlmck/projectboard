@@ -112,7 +112,7 @@
   // At start-up they show at once while the fresh copy loads (weak gym Wi-Fi), and
   // if the fetch fails they stay up with a note (offline, Supabase down). All of it
   // is public data, so nothing needs clearing on sign-out. { t, rows }.
-  const SAVED_KEYS = { problems: 'pb-saved-problems', circuits: 'pb-saved-circuits', names: 'pb-saved-names', challenges: 'pb-saved-challenges', holds: 'pb-saved-holds' };
+  const SAVED_KEYS = { problems: 'pb-saved-problems', circuits: 'pb-saved-circuits', names: 'pb-saved-names', challenges: 'pb-saved-challenges', holds: 'pb-saved-holds', casts: 'pb-saved-casts' };
   // Returns the rows as JSON: the loaders compare it with the last load's (listSig)
   // and skip the re-render when nothing changed (the wall's 5-minute poll, WALL-05).
   function saveList(kind, rows, extra) {

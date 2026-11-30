@@ -117,9 +117,9 @@
 
   // ── Circuit list ───────────────────────────────────────────────────────────────
   // Sorted and filtered like the problem list (problems.js), through the same
-  // Filter sheet: New (default) / Random / Easy / Hard (no Popular), the sport
+  // Filter sheet: New (default) / Random / Easy / Hard (no Popular or Most cast), the sport
   // grade range, Favourites and Looping.
-  const CIRCUIT_SORTS = LIST_SORTS.filter(s => s[0] !== 'popular');
+  const CIRCUIT_SORTS = LIST_SORTS.filter(s => s[0] !== 'popular' && s[0] !== 'cast');
   const byCircuitName = (a, b) => circuitName(a).localeCompare(circuitName(b));
   function circuitRandomKey(c) {
     const id = String(c.id);

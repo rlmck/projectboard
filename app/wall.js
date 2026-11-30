@@ -882,6 +882,7 @@
     wallLastPoll = Date.now();
     await loadProblems();                  // saved list, offline note, wallSetNet; renderList -> wallRenderList on a change
     if (wallNetDown) return;
+    loadSortCounts();                      // Most cast (the default) or Popular: renders only on a change
     loadCircuits();                        // showCircuits -> wallRenderCircuits on a change
     loadProfileNames();
     loadChallenges();                      // showChallenges -> wallOnChallenges reloads Ranks if it's up
@@ -1216,9 +1217,9 @@
     try { r = JSON.parse(raw); } catch (e) { return null; }
     if (!r || typeof r.at !== 'number' || Date.now() - r.at > WALL_RESUME_MAX_MS) return null;
     const f = r.f || {};
-    const sortOf = (sorts, k) => (sorts.some(x => x[0] === k) ? k : 'new');
-    listSort = sortOf(LIST_SORTS, f.listSort);
-    circuitSort = sortOf(CIRCUIT_SORTS, f.circuitSort);
+    const sortOf = (sorts, k, def) => (sorts.some(x => x[0] === k) ? k : def);
+    listSort = sortOf(LIST_SORTS, f.listSort, DEFAULT_LIST_SORT);
+    circuitSort = sortOf(CIRCUIT_SORTS, f.circuitSort, 'new');
     gradeLo = f.gradeLo ?? null; gradeHi = f.gradeHi ?? null;
     circuitGradeLo = f.circuitGradeLo ?? null; circuitGradeHi = f.circuitGradeHi ?? null;
     benchOnly = !!f.benchOnly; circuitLoopOnly = !!f.circuitLoopOnly;
@@ -1340,6 +1341,7 @@
     window.addEventListener('offline', wallRenderNet);
 
     const resumePage = wallResume();     // an update's reload: back where it was
+    loadSortCounts();                    // the resumed sort's counts (Most cast: the saved ones, at once)
     wallRenderList();
     wallRenderStage();
     wallRenderCircuits();

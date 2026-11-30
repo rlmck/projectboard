@@ -13,6 +13,7 @@
     ['easy',    'Easy'],
     ['hard',    'Hard'],
     ['popular', 'Popular'],      // most climbers have sent it (db/38)
+    ['cast',    'Most cast'],    // most cast on the board, every source (db/50); the wall's default
   ];
   const byName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''));
   const createdMs = p => { const t = Date.parse(p.created_at || ''); return isNaN(t) ? 0 : t; };
@@ -30,6 +31,8 @@
       hard:   (a, b) => (gradeRank(a.grade) === 999) - (gradeRank(b.grade) === 999)
                         || gradeRank(b.grade) - gradeRank(a.grade) || byName(a, b),
       popular: (a, b) => tickCount(b) - tickCount(a) || byName(a, b),
+      // Never cast: 0, so at the bottom, newest first like the rest of the ties.
+      cast:    (a, b) => castCount(b) - castCount(a) || createdMs(b) - createdMs(a) || byName(a, b),
     }[listSort] || ((a, b) => 0);
     return arr.slice().sort(cmp);
   }
@@ -71,15 +74,16 @@
   }
   function visibleProblems() { return sortProblems(filteredProblems()); }
 
-  // How many settings differ from the default (the filter icon's badge): the sort,
+  // How many settings differ from the default (the filter icon's badge): the sort
+  // (DEFAULT_LIST_SORT: New on phones, Most cast on the wall),
   // the grade range, each quick filter, and the picked holds (as one).
   const problemFilterCount = () =>
-    (listSort !== 'new') + gradeNarrowed() + favesOnly + benchOnly + excludeDone + (holdPicks.length > 0);
+    (listSort !== DEFAULT_LIST_SORT) + gradeNarrowed() + favesOnly + benchOnly + excludeDone + (holdPicks.length > 0);
 
   // Back to the defaults (Reset, Clear filters, and the wall going idle). State only: the caller renders.
   function resetListFilters() {
     favesOnly = false; benchOnly = false; excludeDone = false;
-    listSort = 'new';
+    listSort = DEFAULT_LIST_SORT;
     listRandom = new Map();
     gradeLo = null; gradeHi = null;
     holdPicks = [];
@@ -96,7 +100,7 @@
       setSort: key => {
         listSort = key;
         if (key === 'random') listRandom = new Map();   // a fresh shuffle every time it's chosen
-        if (key === 'popular') loadTickCounts();
+        loadSortCounts();
       },
       steps: () => gradeSteps(),
       rank: g => gradeRank(g),
@@ -236,6 +240,52 @@
       }
     })();
     return tickCountsLoading;
+  }
+
+  // ── Most cast: casts on the board per problem, every source (db/50) ──
+  // Counted on the server by count_cast() (castByName, below) and read through
+  // problem_cast_counts(), fetched when Most cast is chosen, with each problem load
+  // and each wall poll while it's the sort (at most once a minute). The last counts
+  // are kept (saveList 'casts'), so a reload (the wall's update) sorts as before at
+  // once and offline still sorts. A fetch that brings the same counts renders nothing.
+  let castCountsLoading = null;
+  let castCountsSig = '';
+  function castCount(p) { return castCounts.get(String(p.id)) || 0; }
+  function setCastCounts(rows) {
+    castCounts = new Map((rows || []).map(r => [String(r.problem_id), r.casts || 0]));
+  }
+  function loadCastCounts() {
+    if (!castCountsAt && !castCounts.size) {      // first use: the saved counts at once
+      const saved = savedList('casts');
+      if (saved) { setCastCounts(saved.rows); castCountsSig = JSON.stringify(saved.rows); }
+    }
+    if (castCountsLoading) return castCountsLoading;
+    if (Date.now() - castCountsAt < 60 * 1000) return Promise.resolve();
+    castCountsLoading = (async () => {
+      try {
+        const { data, error } = await sb.rpc('problem_cast_counts');
+        if (error) throw error;
+        const rows = (data || []).map(r => ({ problem_id: r.problem_id, casts: r.casts }))
+          .sort((a, b) => String(a.problem_id).localeCompare(String(b.problem_id)));
+        castCountsAt = Date.now();
+        const sig = saveList('casts', rows);
+        if (sig === castCountsSig) return;          // the same counts: nothing to re-render
+        castCountsSig = sig;
+        setCastCounts(rows);
+        if (listSort === 'cast' && loaded) renderList();   // the wall defers it while touched (wallDefer)
+      } catch (e) {
+        console.warn('cast counts load failed', e);
+      } finally {
+        castCountsLoading = null;
+      }
+    })();
+    return castCountsLoading;
+  }
+
+  // The counts the current sort needs (Popular, Most cast), if any.
+  function loadSortCounts() {
+    if (listSort === 'popular') loadTickCounts();
+    else if (listSort === 'cast') loadCastCounts();
   }
 
   // ── The Filter sheet / panel ──
@@ -961,6 +1011,14 @@
       .then(({ error }) => { if (error) console.warn('cast log not saved', error); });
   }
 
+  // Every problem cast Realtime accepted, from any phone or the wall, signed in or
+  // not, adds one to that problem's count for Most cast (db/50: counts only, no who
+  // or when; at most 3 per problem a minute). Fire and forget, like logCast.
+  function countCast(name) {
+    sb.rpc('count_cast', { p_name: name })
+      .then(({ error }) => { if (error) console.warn('cast not counted', error); });
+  }
+
   // stillShowing (optional): checked after the location wait, which can take
   // seconds; if it says the thing tapped is no longer on screen (a swipe, the
   // mirror flipped, the view left) nothing is sent. Otherwise the wall would
@@ -1020,6 +1078,7 @@
       const sent = await boardSend('cast_problem', payload, { timeout: 10000, slot: 'board', still: showing });
       if (!sent) { restore(); return false; }   // the wall: a newer tap, or it left the screen while it waited
       logCast('problem', name, mirror);
+      countCast(name);
       toast(`${mirror ? 'Mirror cast' : 'Cast'}: ${name}`, 'success');
       if (!mine()) return true;     // swiped on while sending: that button isn't ours
       btn.classList.remove('casting');
@@ -1309,7 +1368,7 @@
   function showProblems(rows) {
     allProblems = rows;
     loaded = true;
-    if (listSort === 'popular') loadTickCounts();
+    loadSortCounts();
     renderList();
   }
 
