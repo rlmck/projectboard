@@ -1448,7 +1448,8 @@
   // check is back Edit stays hidden and Delete shows (openDeleteConfirm checks
   // again). The benchmark item reads "Mark" or "Remove", and isn't offered for an
   // ungraded problem (e.g. "Project"): a benchmark is accurate at its grade, and
-  // an ungraded one would score nothing.
+  // an ungraded one would score nothing. On your own problem (you're its setter)
+  // it shows greyed out with a note: another admin has to do it (db/51).
   function updateAdminUI() {
     const p = currentProblem;
     const show = !!(profile && profile.is_admin && p);
@@ -1469,6 +1470,10 @@
       const on = !!currentProblem.is_benchmark;
       bench.hidden = !on && !isGraded(currentProblem);
       document.getElementById('menu-bench-label').textContent = on ? 'Remove benchmark' : 'Mark as benchmark';
+      const mine = isOwnProblem(currentProblem);
+      bench.disabled = mine;
+      bench.setAttribute('aria-disabled', mine ? 'true' : 'false');
+      document.getElementById('menu-bench-note').hidden = !mine;
     }
   }
 
@@ -1479,12 +1484,16 @@
   // A benchmark is a high-quality problem that's accurate at its grade, and only
   // benchmarks score points: leaderboard() (db/27) is the single source of truth.
   // The DB enforces who can set it: the db/25 trigger pins is_benchmark for
-  // non-admins, and db/27 locks a benchmark's row (edit, delete) to admins.
+  // non-admins, db/27 locks a benchmark's row (edit, delete) to admins, and db/51
+  // refuses it ('own_benchmark') when the admin is the problem's setter, the super
+  // admin included: another admin has to benchmark your own climb.
   let benchBusy = false;
+  const OWN_BENCH_MSG = 'Another admin needs to benchmark your own climb.';
   async function toggleBenchmark() {
     const p = currentProblem;
     if (!p || !isAdmin() || benchBusy) return;
     const make = !p.is_benchmark;
+    if (isOwnProblem(p)) { showToast(OWN_BENCH_MSG, 'error'); return; }
     if (make && !isGraded(p)) { showToast('Give it a grade before making it a benchmark', 'error'); return; }
     benchBusy = true;
     // .select() so a write the DB quietly refused (RLS hides the row, or the
@@ -1493,6 +1502,7 @@
     const { data, error } = await sb.from('problems')
       .update({ is_benchmark: make }).eq('id', p.id).select('id, is_benchmark');
     benchBusy = false;
+    if (error && error.message === 'own_benchmark') { showToast(OWN_BENCH_MSG, 'error'); return; }
     if (error) { showToast('Couldn’t change the benchmark — try again', 'error'); console.error(error); return; }
     if (!data || !data.length || data[0].is_benchmark !== make) {
       showToast('Only admins can change benchmarks', 'error');
