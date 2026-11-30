@@ -24,6 +24,7 @@ Shared by Claude Code and the claude.ai project chat (which edits it through Git
 - **Board tools (15 Nov 2026):** turning a hold and new photos stay in the app; the console owns precise outline work; Board Setup's new photo keeps the whole-board publish; everything else is edits through `admin_edit_holds` (review 2.1).
 - **Super admin (10 Nov 2026, db/44):** Ross (Pablo) only; everything touching the board is his alone; admins keep the rest (CLAUDE.md → Supabase).
 - Points only for benchmark climbs (db/27).
+- **Benchmarks (30 Nov 2026): no benchmarking your own problem, super admin included** (db/51): another admin does it; existing ones untouched (CLAUDE.md → Supabase).
 - **Move to Circuits (8 Nov 2026):** admins only; a move, not a copy: the problem, its ticks and favourites are deleted in one transaction with the circuit's creation (Ross OK'd the deletes for this feature); benchmarks can't be moved; the setter is kept; a name clash asks for a rename (db/40).
 - **Editing (8 Nov 2026):** one Edit (the Create screen) for problems and circuits; the owner may edit while nobody else has ticked it (circuits: nobody else's run), never a benchmark, a challenge's circuit or The Hangout's; the setter is never editable; the name stays the cast key (db/39, contract §10).
 - **Opening hours (7 Nov 2026):** the board and the wall screen follow one per-day schedule; no bank holidays; a one-evening "stay on until" from PB Console; `NIGHT_FORCE` stays for tests.
@@ -61,6 +62,12 @@ Details in `docs/cast-contract.md` → "Open questions".
 ## Session log
 Newest first, the 3 newest only (older: `docs/log/`). Each entry: date, which side (Claude Code / chat), what changed, what's left, new questions.
 
+- **2026-11-30, Claude Code (no benchmarking your own problem).**
+  - **Changed:** db/51 trigger `problems_guard_own_benchmark`: an admin (super admin too) changing the flag on a problem they set gets `own_benchmark`; the ⋮ item is greyed with "Another admin needs to benchmark your own climb." Old TODO 11 done; Phase 13 note. Wall unchanged (no sign-in).
+  - **Tested:** db/51 test (fails without it, passes with); build; Chrome: own vs other's menu.
+  - **Live:** `74a0d38`, app `pb-f32d704efc`. No Pi change.
+  - **Left:** Ross's phone check (as Pablo, and Baz).
+
 - **2026-11-30, Claude Code (Most cast sort, the wall's default).**
   - **Changed:** db/50 `problem_casts`, `count_cast()`, `problem_cast_counts()` (3 a problem a minute; seeded from `cast_log`: 156 problems, 669 casts); a **Most cast** sort, default on the wall (`DEFAULT_LIST_SORT`), phones keep New. Counted by the app, not the Pi: all sources, no Pi secret, and the Pi would also count channel sends that skip the geofence.
   - **Tested:** db/50 test; build; Chrome: defaults, badge, Reset, resume.
@@ -72,9 +79,3 @@ Newest first, the 3 newest only (older: `docs/log/`). Each entry: date, which si
   - **Tested:** build, pi/tests 255, hook 44/44; Chrome: phone views, `/?wall`, privacy, before/after sizes.
   - **Live:** `bcf366f`, app `pb-163a5139b1`; Pi deployed 08:43.
   - **Left:** Ross's gym checklist (Waiting on).
-
-- **2026-11-15, Claude Code (review fix session 12: wall performance + TODO 8).**
-  - **Changed:** wall keys built once, type on lift (overlapping two-finger typing 0/8 → 8/8 keys); no hidden phone list; a pick redraws only the overlay; the poll renders only changes, never under a finger; one wall send queue, in order; Save follows the connection; no phone text. Updates: every 5 min, applied after 2 min untouched, same problem + scroll.
-  - **Tested:** headless Chrome CPU ×6 (key ~350→~200 ms, poll no change ~660→~65 ms); 39 wall + 10 phone checks; update flow; casts stubbed.
-  - **Live:** `3bb287c`, app `pb-8a3928ae84`. No Pi change.
-  - **Left:** Ross's feel test (Waiting on); next is session 13.
