@@ -68,7 +68,7 @@ From `IDLE_AFTER_S` (900 s, 15 minutes since 2 Nov 2026; was 1200) after the las
 | `rain` | soft drops falling down the columns with short trails | 2.4 |
 | `ripples` | rings spreading from random spots and fading | 2.8 |
 | `fireflies` | a handful of warm points fading in and out, drifting slightly | 2.6 |
-| `wave` (the default; chosen 28 Oct) | a vertical band 15% of the board wide sweeping left to right and back every 8 s on a dark board: green in the bottom quarter (rows 1–3), red in the top three rows, blue between | 1.1 |
+| `wave` (the default from 28 Oct; `tree` for December 2026, back to `wave` in early January) | a vertical band 15% of the board wide sweeping left to right and back every 8 s on a dark board: green in the bottom quarter (rows 1–3), red in the top three rows, blue between | 1.1 |
 | `teaser` | every 15–25 s a random benchmark problem fades in (its cast colours, dimmer), holds 5 s and fades out, over a turned-down shimmer | 3.2 |
 | `tree` (3 Dec 2026, for December) | a Christmas tree drawn at the holds' real places: three green tiers centred on column J (brighter at the bottom of each tier, a slow shimmer), a bark trunk, a gold star at the top with a slow glimmer and a soft glint every 7 s, a warm-white garland swagged across each tier with a glint running along it, 12 baubles (red, gold, blue, pink) on hand holds inside the tree breathing slowly (one fades to a new colour every 4–8 s over 1.8 s), snow falling behind and a snow line along the bottom. About 1.2 A, never capped. Ported from `reference/christmas-tree-preview.html` (local), the same constants as Tunables | 3.7 |
 

@@ -137,10 +137,18 @@ function renderAttention(items) {
     '</div>').join('');
 }
 
-async function loadOverview(refresh) {
+// Overview requests can finish out of order: a poll that read the Pi before an action can be
+// held up behind the refresh that follows it (the laptop checks share a lock), then land last
+// and put the old state back (the pattern you just showed, gone again). Only the newest
+// request's answer is drawn.
+let ovSeq = 0, ovShown = 0;
+async function loadOverview(refresh) {      // refresh: true (everything afresh) or 'pi' (after an action)
+  const seq = ++ovSeq;
   $('updated').textContent = 'checking…';
   try {
-    const { status, data } = await apiJson('/api/overview' + (refresh ? '?refresh=1' : ''));
+    const { status, data } = await apiJson('/api/overview' + (refresh === 'pi' ? '?refresh=pi' : refresh ? '?refresh=1' : ''));
+    if (seq < ovShown) return;              // an older request than the one already drawn
+    ovShown = seq;
     if (status !== 200) throw new Error(data.error || status);
     overview = data;
     $('stale').hidden = !!(window.PB.dash && data.metrics && data.backup);
@@ -263,7 +271,7 @@ async function runAction(action, args, label) {
   } finally {
     running = false;
     setLock(null);
-    setTimeout(() => loadOverview(true), 1500);
+    setTimeout(() => loadOverview('pi'), 1500);       // the board as the action left it, in seconds
     if (window.PB && window.PB.afterAction) window.PB.afterAction(action);
   }
 }

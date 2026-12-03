@@ -8,11 +8,16 @@ pb-console-helper's, and a fallback in actions.py), so a new pattern could be tr
 but not saved as IDLE_PATTERN; Show (pb-idle) said "done" while the choice only
 lasted until the next listener restart (every Pi deploy), and showed nothing when a
 problem was lit or at night; and the Board tile's pattern box was put back to what
-the Pi showed on every refresh, so a picked pattern could be sent as the old one.
+the Pi showed on every refresh, so a picked pattern could be sent as the old one;
+and after Show now or Make default the tile went back to the old pattern for up to
+half a minute: a poll that had read the Pi before the action, then waited behind the
+refresh's laptop checks, landed last (the server now re-reads the Pi, and the page
+draws only the newest answer).
 """
 import json
 import os
 import sys
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -111,6 +116,45 @@ class OverviewCarriesTheNote(ServerBase):
         note = json.loads(body)['board']['pattern_note']
         self.assertIn('Trying tree', note)
         self.assertIn('a problem is lit', note)
+
+
+class OverviewAfterAnAction(ServerBase):
+    """A poll that read the Pi before an action, then waited on the laptop checks, must not draw
+    the old state after the action (the pattern just shown seemed to go back)."""
+
+    def test_a_waiting_overview_reads_the_pi_again(self):
+        import threading
+        state = {'override': None}
+        gate = threading.Event()
+
+        def probe(mode=''):
+            return dict(FakeRemote.probe(self.remote), config_env='IDLE_PATTERN=wave\nNIGHT_FORCE=\n',
+                        listener={'leds': 'wave', 'idle_override': state['override'], 'state': 'joined'})
+        self.remote.probe = probe
+        self.app.laptop = lambda realtime: (gate.wait(5), {'live': {}, 'supabase': {}, 'realtime': None})[1]
+        out = {}
+        t = threading.Thread(target=lambda: out.setdefault('ov', self.app.overview(True)))
+        t.start()
+        time.sleep(0.3)                                 # it has read the Pi (no override) and waits
+        state['override'] = 'tree'
+        status, _, _ = self.req('POST', '/api/action', {'action': 'idle', 'args': {'cmd': 'tree'}})
+        self.assertEqual(status, 200)
+        gate.set()
+        t.join(10)
+        self.assertEqual(out['ov']['board']['override'], 'tree')
+        self.assertIn('Trying tree', out['ov']['board']['pattern_note'])
+
+    def test_after_an_action_only_the_pi_is_read_again(self):
+        calls = []
+        self.app.laptop = lambda realtime: (calls.append(realtime), {'live': {}, 'supabase': {}, 'realtime': {'ok': True}})[1]
+        self.req('GET', '/api/overview')
+        n, probes = len(calls), []
+        real = self.remote.probe
+        self.remote.probe = lambda mode='': (probes.append(mode), real(mode))[1]
+        status, _, _ = self.req('GET', '/api/overview?refresh=pi')
+        self.assertEqual(status, 200)
+        self.assertEqual(probes, [''])                  # the Pi, afresh
+        self.assertEqual(len(calls), n)                 # the laptop checks from the cache
 
 
 if __name__ == '__main__':

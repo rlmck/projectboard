@@ -10,7 +10,7 @@ Bound to 127.0.0.1 only. Every request goes through security.Gate (Host,
 Origin, Sec-Fetch-Site, the session token on /api/, POST only as JSON). One
 action at a time (a lock); every action goes to console/audit.log.
 
-    GET  /api/overview[?refresh=1]   the tiles (Pi probe every 30 s, laptop checks every 60 s)
+    GET  /api/overview[?refresh=1|pi] the tiles (Pi probe every 30 s, laptop checks every 60 s); pi: the Pi afresh only
     GET  /api/state                  lock, helper installed, patterns, camera URL, audit tail
     GET  /api/logs?source=&since=&until=&lines=&filter=&follow=1   streamed text
     POST /api/preview {action, args}                 what a confirm would say, and the busy check
@@ -111,6 +111,7 @@ class Console:
         self.current = None
         self.httpd = None                  # set by main(): /api/shutdown stops it
         self._pi, self._pi_at, self._pi_lock = None, 0.0, threading.Lock()
+        self._acted = 0         # actions finished: overview() re-reads the Pi if one ends while it waits
         self._lap, self._lap_at, self._rt_at, self._lap_lock = None, 0.0, 0.0, threading.Lock()
         self._task_ok, self._task_at, self._kick_at = None, 0.0, 0.0
         self._hist, self._hist_at, self._hist_lock = None, 0.0, threading.Lock()
@@ -203,12 +204,18 @@ class Console:
                 self._backup_running = False
         threading.Thread(target=go, daemon=True).start()
 
-    def overview(self, refresh=False):
+    def overview(self, refresh=False, pi=False):
+        """refresh: everything afresh; pi: only the Pi (after an action: seconds, not the ~20 s laptop checks)."""
         result = {}
         t = threading.Thread(target=lambda: result.setdefault('lap', self.laptop_checks(refresh)))
         t.start()
-        p = self.pi(refresh)
+        acted = self._acted
+        p = self.pi(refresh or pi)
         t.join()
+        if self._acted != acted:
+            # An action finished while this waited on the laptop checks (up to ~20 s): the Pi state read
+            # before it is out of date (a pattern just shown, a setting just made), so read it again.
+            p = self.pi()
         lap = result.get('lap')
         pi_tiles = tiles.pi_tiles(p, err_warn=self.err_warn, err_bad=self.err_bad)
         drift = actions.config_drift(p.get('config_env')) if p.get('ok') else None
@@ -412,7 +419,7 @@ def make_handler(app):
                 self._headers(200, ctype, {'Content-Length': str(len(data))})
                 return self.wfile.write(data)
             if path == '/api/overview':
-                return self._json(200, app.overview(q.get('refresh') == '1'))
+                return self._json(200, app.overview(q.get('refresh') == '1', pi=q.get('refresh') == 'pi'))
             if path == '/api/whoami':           # a new launch asks before reusing or replacing this console
                 return self._json(200, {'pid': os.getpid(), 'code': CODE, 'busy': app.current})
             if path == '/api/state':
@@ -574,6 +581,7 @@ def make_handler(app):
             detail = 'exit %s%s%s' % (code, '; the tab closed first' if cut else '', '; ' + extra if extra else '')
             actions.audit(a.name, result, detail, ms)
             app._pi_at = 0       # the next overview probes afresh
+            app._acted += 1      # and one already waiting reads the Pi again (overview())
             if not cut:
                 try:
                     if extra:
