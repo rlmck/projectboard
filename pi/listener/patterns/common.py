@@ -164,6 +164,97 @@ def splat(px, x, y, rgb, level, sigma, reach=None):
                 p[2] += cb * e
 
 
+# ---- Where the holds really are ------------------------------------------------
+# The grid's rows wobble about 10% of the board against the real holds, so a
+# pattern that draws a shape (tree.py) draws it at each hand hold's real place:
+# the holds table's x, y (percent of the board image, y down) turned into grid
+# units (x 0-18 left to right, y 0-12 bottom to top). The listener builds them
+# with hold_positions() and hands them to the patterns in ctx['hold_pos'] and
+# ctx['hand_cells']; Positions() falls back to the grid without them.
+
+def hold_positions(rows):
+    """Rows of the holds table (id, kind, x, y) -> ({cell: (bx, by)}, frozenset(hand cells)).
+
+    bx = x / 100 * COLS - 0.5; by runs from 0 at the lowest hand hold to ROWS - 1
+    at the highest (the live holds' own y range, not a fixed one). Only hand holds
+    on the grid with numeric x, y count; anything else is skipped. Fewer than two
+    usable holds (or no height between them): ({}, frozenset()). Never raises."""
+    pts = {}
+    for r in rows if isinstance(rows, list) else ():
+        if not isinstance(r, dict) or r.get('kind') != 'hand':
+            continue
+        n = board.hold_number(r.get('id'))
+        try:
+            x, y = float(r.get('x')), float(r.get('y'))
+        except (TypeError, ValueError):
+            continue
+        if n is None or isinstance(r.get('x'), bool) or not (math.isfinite(x) and math.isfinite(y)):
+            continue
+        pts[n - 1] = (x, y)
+    if len(pts) < 2:
+        return {}, frozenset()
+    ys = [p[1] for p in pts.values()]
+    top, bottom = min(ys), max(ys)          # y is measured down the image: the top hold has the smallest
+    if bottom - top <= 0:
+        return {}, frozenset()
+    span = (ROWS - 1) / (bottom - top)
+    pos = {c: (x / 100 * COLS - 0.5, (bottom - y) * span) for c, (x, y) in pts.items()}
+    return pos, frozenset(pos)
+
+
+class Positions:
+    """Each cell's place for a pattern that follows the real holds: x[c], y[c] in grid
+    units, and holds, the hand-hold cells. From ctx['hold_pos'] / ctx['hand_cells'];
+    cells without a position (the LEDs behind the board) keep their grid place. With
+    none at all (no holds table yet), the grid, and every cell but the feet signs as
+    a hold. Bad values are ignored, never raised."""
+
+    def __init__(self, cells=None, hands=None):
+        self.x = [float(v) for v in X]
+        self.y = [float(v) for v in Y]
+        placed = set()
+        for c, xy in (cells.items() if isinstance(cells, dict) else ()):
+            try:
+                bx, by = float(xy[0]), float(xy[1])
+            except (TypeError, ValueError, IndexError, KeyError):
+                continue
+            if isinstance(c, int) and 0 <= c < CELLS and math.isfinite(bx) and math.isfinite(by):
+                self.x[c], self.y[c] = bx, by
+                placed.add(c)
+        self.real = bool(placed)
+        try:
+            hs = {c for c in hands if isinstance(c, int) and 0 <= c < CELLS} if hands else set()
+        except TypeError:
+            hs = set()
+        self.holds = sorted(hs or placed or (c for c in range(CELLS) if 'hold%d' % (c + 1) not in board.FEET_HOLDS))
+        self.bins = {}                      # floor(y) -> cells, so a splat looks only at the rows it reaches
+        for c in range(CELLS):
+            self.bins.setdefault(int(math.floor(self.y[c])), []).append(c)
+
+
+def splat_at(px, pos, x, y, rgb, level, sigma, reach=None):
+    """splat() on a Positions: a soft round spot at (x, y) over every cell's own
+    place (pos.x, pos.y) rather than its grid cell."""
+    reach = reach or 2.5 * sigma
+    k = -0.5 / (sigma * sigma)
+    r2max = reach * reach
+    cr, cg, cb = rgb[0] * level, rgb[1] * level, rgb[2] * level
+    xs, ys, bins, exp = pos.x, pos.y, pos.bins, math.exp
+    for b in range(int(math.floor(y - reach)), int(math.floor(y + reach)) + 1):
+        for c in bins.get(b, ()):
+            dx = xs[c] - x
+            if dx > reach or dx < -reach:
+                continue
+            dy = ys[c] - y
+            d2 = dx * dx + dy * dy
+            if d2 <= r2max:
+                e = exp(d2 * k)
+                p = px[c]
+                p[0] += cr * e
+                p[1] += cg * e
+                p[2] += cb * e
+
+
 def fill(rgb=NAVY, k=1.0):
     """A fresh frame with every cell at one colour."""
     r, g, b = rgb[0] * k, rgb[1] * k, rgb[2] * k
@@ -175,7 +266,8 @@ class Pattern:
     and must implement levels(t): t is seconds since the pattern started (it
     only goes forward; a late frame just jumps ahead), and the result is a list
     of CELLS [r, g, b] perceptual levels (0-1; anything outside is clipped).
-    ctx is shared with the renderer (ctx['benchmarks']: see teaser.py).
+    ctx is shared with the renderer (ctx['benchmarks']: see teaser.py; ctx['hold_pos'],
+    ctx['hand_cells']: hold_positions() above, used by tree.py).
 
     Used on its own (the tests, the bench), frame(t) applies the brightness,
     gamma and the idle current cap. On the Pi, patterns.Idle does that instead,

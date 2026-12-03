@@ -377,12 +377,25 @@
     $('ov-mode').textContent = nt.isNight === undefined ? '' : modeLabel(nt) +
       (nt.forced || !nt.at ? '' : ' · ' + (nt.isNight ? 'lights at ' : 'dark at ') + nt.at);
     const sel = $('ov-pattern');
-    if (!sel.options.length) {
-      sel.innerHTML = (PB.state().patterns || []).map(([n, about]) => '<option value="' + esc(n) + '" title="' + esc(about) + '">' + esc(n) + '</option>').join('') +
+    const pats = PB.state().patterns || [];
+    const fresh = sel.options.length !== pats.length + 2;     // first time, or the list arrived late
+    if (fresh) {
+      sel.innerHTML = pats.map(([n, about]) => '<option value="' + esc(n) + '" title="' + esc(about) + '">' + esc(n) + '</option>').join('') +
         '<option value="tour">tour (each for 60 s)</option><option value="cycle">cycle (IDLE_CYCLE)</option>';
     }
-    // the listener's pattern reads like "wave (IDLE_PATTERN)": the option is the first word
-    if (document.activeElement !== sel) sel.value = (b.override || b.pattern || cfg.IDLE_PATTERN || sel.value || '').split(' ')[0];
+    // The listener's pattern reads like "wave (IDLE_PATTERN)": the option is the first word. Only
+    // follow it when it changes, so a pattern picked but not yet sent isn't put back by a refresh.
+    const cur = (b.override || b.pattern || cfg.IDLE_PATTERN || '').split(' ')[0];
+    if (cur && sel.querySelector('option[value="' + CSS.escape(cur) + '"]') && (fresh || cur !== sel.dataset.synced) &&
+        document.activeElement !== sel) {
+      sel.value = cur;
+      sel.dataset.synced = cur;
+    }
+    $('ov-pattern-note').textContent = b.pattern_note || '';
+    const mk = $('ov-pattern-default');
+    mk.disabled = !sel.value || sel.value === 'tour' || sel.value === (cfg.IDLE_PATTERN || '');
+    mk.title = sel.value === (cfg.IDLE_PATTERN || '') ? 'Already the default (IDLE_PATTERN)' :
+      'IDLE_PATTERN in config.env: kept after restarts (restarts the listener)';
     const force = cfg.NIGHT_FORCE || 'auto';
     document.querySelectorAll('#ov-night .btn').forEach((el) => el.classList.toggle('on', el.dataset.mode === force));
     document.querySelectorAll('#ov-screen .btn').forEach((el) => el.classList.toggle('on', (el.dataset.state === 'off') === !!b.screen_off));
@@ -406,7 +419,7 @@
       ['Listener', (l.state || '?') + (l.connected_since ? ', connected ' + ago(l.connected_since).replace(' ago', '') : '')],
     ];
     return '<section class="d-sec"><dl class="kv">' + rows.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join('') + '</dl>' +
-      '<p class="note">Pattern, LEDs off and brightness last until the listener restarts; the permanent ones are in Advanced → Config.</p></section>' +
+      '<p class="note">Show now, LEDs off and brightness last until the listener restarts (a Pi deploy, a settings change or the Monday reboot); Make default (or Advanced → Config) keeps a pattern.</p></section>' +
       '<section class="d-sec"><div class="t-head"><h3>Last casts</h3></div>' + (recent.length ? '<ul class="list">' + recent.map((c) =>
         '<li><span class="when">' + esc(hhmm(c.at)) + '</span><span class="grow">' + esc(c.name) + '</span>' + (c.mirror ? '<span class="tag">mirrored</span>' : '') + '</li>').join('') + '</ul>'
         : '<p class="empty">No casts in the last 24 hours.</p>') + '</section>';
@@ -752,8 +765,13 @@
     });
     $('ov-pattern-set').addEventListener('click', () => {
       const n = $('ov-pattern').value;
-      if (n) PB.runAction('idle', { cmd: n }, 'pb-idle ' + n);
+      if (n) PB.runAction('idle', { cmd: n }, 'Show ' + n + ' now');
     });
+    $('ov-pattern-default').addEventListener('click', () => {
+      const n = $('ov-pattern').value;
+      if (n && n !== 'tour') PB.runAction('config-set', { values: { IDLE_PATTERN: n } }, 'Make ' + n + ' the default pattern');
+    });
+    $('ov-pattern').addEventListener('change', () => { if (data) renderBoard(); });
     $('drawer-close').addEventListener('click', closeDrawer);
 
     document.body.addEventListener('click', (ev) => {

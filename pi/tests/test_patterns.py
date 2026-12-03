@@ -8,6 +8,7 @@ cycle's crossfade, a failing pattern falling back to Glisten), the config
 settings, and the renderer taking pb-idle's commands without touching a cast
 or the night.
 """
+import math
 import os
 import re
 import sys
@@ -17,10 +18,15 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, 'pi', 'listener'))
 sys.dont_write_bytecode = True
+import importlib.machinery  # noqa: E402
+import importlib.util  # noqa: E402
+import json  # noqa: E402
+import types  # noqa: E402
+
 import board  # noqa: E402
 import patterns  # noqa: E402
 import renderer  # noqa: E402
-from patterns import common, teaser  # noqa: E402
+from patterns import common, teaser, tree  # noqa: E402
 
 FPS = 30
 SLACK = 247 * 3 * 20 / 255          # the cap's rounding: half a step per channel
@@ -102,7 +108,7 @@ class EveryPattern(unittest.TestCase):
 
     def test_registry(self):
         self.assertEqual(patterns.NAMES, ['glisten', 'chase', 'lava', 'breathe', 'aurora', 'rain', 'ripples',
-                                          'fireflies', 'teaser', 'wave'])
+                                          'fireflies', 'teaser', 'wave', 'tree'])
         for n, cls in patterns.PATTERNS.items():
             self.assertEqual(cls.name, n)
             self.assertTrue(cls.about)
@@ -177,6 +183,231 @@ class EveryPattern(unittest.TestCase):
             m = re.search(r'--%s:\s*(#[0-9a-fA-F]{6})' % k, css)
             self.assertIsNotNone(m, k)
             self.assertEqual(m.group(1).lower(), v)
+
+
+def load_script(name):
+    """pi/ops/<name> as a module (syslog stubbed on Windows)."""
+    if 'syslog' not in sys.modules:
+        try:
+            import syslog  # noqa: F401
+        except ImportError:
+            sys.modules['syslog'] = types.SimpleNamespace(openlog=lambda *a: None, syslog=lambda *a: None,
+                                                          LOG_NOTICE=5)
+    path = os.path.join(ROOT, 'pi', 'ops', name)
+    loader = importlib.machinery.SourceFileLoader(name.replace('-', '_'), path)
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(mod)
+    return mod
+
+
+def live_rows():
+    """The holds table's hand holds as the listener reads them: the bundled snapshot of the live board."""
+    with open(os.path.join(ROOT, 'app', 'hold_map.json'), encoding='utf-8') as f:
+        hm = json.load(f)
+    rows = [{'id': k, 'kind': 'hand', 'led': board.led_index(int(k[4:])), 'mirror': None, 'x': v['x'], 'y': v['y']}
+            for k, v in hm.items() if k.startswith('hold')]
+    rows += [{'id': 'foot1', 'kind': 'foot', 'led': None, 'mirror': None, 'x': 50.0, 'y': 95.0},
+             {'id': 'hold2', 'kind': 'feet_sign', 'led': 26, 'mirror': None, 'x': None, 'y': None}]
+    return rows
+
+
+class Positions(unittest.TestCase):
+    def test_from_the_holds_table(self):
+        pos, hands = common.hold_positions(live_rows())
+        self.assertEqual(len(pos), 188)                 # hand holds only: no foothold, no feet sign
+        self.assertEqual(hands, frozenset(pos))
+        ys = [p[1] for p in pos.values()]
+        self.assertAlmostEqual(min(ys), 0.0)            # the live y range, not a fixed 81/80
+        self.assertAlmostEqual(max(ys), common.ROWS - 1)
+        self.assertTrue(all(-0.5 <= p[0] <= common.COLS - 0.5 for p in pos.values()))
+
+    def test_y_range_follows_the_board(self):
+        rows = [{'id': 'hold1', 'kind': 'hand', 'x': 50, 'y': 90}, {'id': 'hold20', 'kind': 'hand', 'x': 50, 'y': 10},
+                {'id': 'hold39', 'kind': 'hand', 'x': '25', 'y': '50'}]
+        pos, _ = common.hold_positions(rows)
+        self.assertEqual(pos[0], (50 / 100 * 19 - 0.5, 0.0))
+        self.assertEqual(pos[19][1], 12.0)
+        self.assertEqual(pos[38][1], 6.0)
+
+    def test_bad_rows_never_raise(self):
+        for rows in (None, [], 'x', [None], [{'id': 'hold1', 'kind': 'hand', 'x': None, 'y': 1}],
+                     [{'id': 'nope', 'kind': 'hand', 'x': 1, 'y': 1}, {'id': 'hold3', 'kind': 'hand', 'x': 1, 'y': 1}],
+                     [{'id': 'hold1', 'kind': 'hand', 'x': 1, 'y': 5}, {'id': 'hold3', 'kind': 'hand', 'x': 2, 'y': 5}],
+                     [{'id': 'hold1', 'kind': 'hand', 'x': float('nan'), 'y': 5},
+                      {'id': 'hold3', 'kind': 'hand', 'x': True, 'y': 6}]):
+            with self.subTest(rows=rows):
+                self.assertEqual(common.hold_positions(rows), ({}, frozenset()))
+
+    def test_positions_fall_back_to_the_grid(self):
+        p = common.Positions()
+        self.assertFalse(p.real)
+        self.assertEqual(p.x, [float(v) for v in common.X])
+        self.assertNotIn(1, p.holds)                    # hold2 and hold21 are the feet signs
+        self.assertNotIn(20, p.holds)
+        self.assertEqual(len(p.holds), common.CELLS - 2)
+        junk = common.Positions({'a': (1, 2), 5: 'xy', 6: (float('inf'), 1), 7: (3.0, 4.0)}, hands=5)
+        self.assertEqual((junk.x[7], junk.y[7]), (3.0, 4.0))
+        self.assertEqual(junk.holds, [7])
+
+    def test_splat_at_matches_splat_on_the_grid(self):
+        a, b = common.fill((0, 0, 0)), common.fill((0, 0, 0))
+        common.splat(a, 9.3, 6.6, (1, 0.5, 0.2), 0.8, 0.9)
+        common.splat_at(b, common.Positions(), 9.3, 6.6, (1, 0.5, 0.2), 0.8, 0.9)
+        for p, q in zip(a, b):
+            for x, y in zip(p, q):
+                self.assertAlmostEqual(x, y)
+
+
+class TreeTests(unittest.TestCase):
+    def ctx(self):
+        pos, hands = common.hold_positions(live_rows())
+        return {'benchmarks': BENCH, 'hold_pos': pos, 'hand_cells': hands}
+
+    def test_baubles_on_hand_holds_inside_the_tree_spread_out(self):
+        ctx = self.ctx()
+        p = tree.Tree(seed=3, ctx=ctx)
+        self.assertEqual(len(p.baubles), tree.BAUBLES)
+        cells = [b[0] for b in p.baubles]
+        self.assertTrue(set(cells) <= ctx['hand_cells'])
+        for i, a in enumerate(cells):
+            for b in cells[i + 1:]:
+                self.assertGreaterEqual(math.hypot(p.pos.x[a] - p.pos.x[b], p.pos.y[a] - p.pos.y[b]), tree.BAUBLE_GAP)
+            self.assertGreater(p.mask[a], 0.85)
+
+    def test_drawn_at_the_real_holds(self):
+        on_holds = tree.Tree(seed=3, ctx=self.ctx())
+        on_grid = tree.Tree(seed=3, ctx={})
+        self.assertTrue(on_holds.pos.real)
+        self.assertFalse(on_grid.pos.real)
+        self.assertNotEqual(on_holds.mask, on_grid.mask)
+        px = on_holds.levels(0.0)
+        pos = on_holds.pos
+        star = min(on_holds.ctx['hand_cells'], key=lambda c: math.hypot(pos.x[c] - tree.CX, pos.y[c] - tree.STAR_Y))
+        self.assertGreater(px[star][0], 0.6)                        # the hold nearest the star is gold
+        self.assertGreater(px[star][1], 0.4)
+        self.assertLess(px[star][2], px[star][1])
+
+    def test_no_positions_never_throws(self):
+        for ctx in ({}, {'hold_pos': None}, {'hold_pos': {'x': 1}, 'hand_cells': 7},
+                    {'hold_pos': {3: (None, 1)}, 'hand_cells': {3}}):
+            with self.subTest(ctx=ctx):
+                p = tree.Tree(seed=1, ctx=dict(ctx))
+                for k in range(FPS * 20):
+                    px = p.levels(k / FPS)
+                self.assertEqual(len(px), common.CELLS)
+                if not ctx.get('hand_cells'):
+                    self.assertTrue(p.baubles)          # on the grid's cells
+
+    def test_positions_arriving_later_re_lay_it(self):
+        ctx = {'benchmarks': []}
+        p = tree.Tree(seed=3, ctx=ctx)
+        p.levels(0.0)
+        self.assertFalse(p.pos.real)
+        full = self.ctx()
+        ctx['hold_pos'], ctx['hand_cells'] = full['hold_pos'], full['hand_cells']
+        p.levels(1 / FPS)
+        self.assertTrue(p.pos.real)
+        self.assertTrue({b[0] for b in p.baubles} <= full['hand_cells'])
+
+    def test_frame_time_with_positions(self):
+        p = tree.Tree(seed=3, ctx=self.ctx())
+        for k in range(30):
+            p.frame(k / FPS)
+        a = time.perf_counter()
+        for k in range(30, 330):
+            p.frame(k / FPS)
+        self.assertLess((time.perf_counter() - a) / 300 * 1000, 5.0)
+
+    def test_current_with_positions(self):
+        p = tree.Tree(seed=3, ctx=self.ctx())
+        mas = [ma(p.frame(k / FPS)) for k in range(FPS * 60)]
+        self.assertLess(max(mas), 2000 + SLACK)
+        self.assertEqual(p.capped_frames, 0)            # ~1.2-1.5 A: under the 2 A cap, never scaled
+
+    def test_a_bauble_changes_colour_by_fading(self):
+        p = tree.Tree(seed=3, ctx=self.ctx())
+        before = [b[1] for b in p.baubles]
+        prev = None
+        for k in range(FPS * 12):
+            lv = p.levels(k / FPS)
+            if prev:
+                for b in p.baubles:
+                    self.assertLess(max(abs(x - y) for x, y in zip(lv[b[0]], prev[b[0]])), 0.15)
+            prev = [list(c) for c in lv]
+        self.assertNotEqual(before, [b[1] for b in p.baubles])
+
+
+class Lists(unittest.TestCase):
+    def test_the_console_helper_lists_every_pattern(self):
+        # pb-console-helper (root, -I) keeps its own copy of the names for IDLE_PATTERN / IDLE_CYCLE.
+        h = load_script('pb-console-helper')
+        self.assertEqual(list(h.PATTERNS), patterns.NAMES)
+        for n in patterns.NAMES + ['cycle']:
+            h.check_value('IDLE_PATTERN', n)
+        h.check_value('IDLE_CYCLE', ' '.join(patterns.NAMES))
+        with self.assertRaises(h.Refused):
+            h.check_value('IDLE_PATTERN', 'strobe')
+
+    def test_config_example_names_every_pattern(self):
+        with open(os.path.join(ROOT, 'pi', 'config.env.example'), encoding='utf-8') as f:
+            text = f.read()
+        for n in patterns.NAMES:
+            self.assertRegex(text, r'\b%s\b' % n)
+
+
+class PbIdleSays(unittest.TestCase):
+    """pb-idle's words after sending: what shows, when, and that it lasts only to a restart."""
+    def setUp(self):
+        self.pb = load_script('pb-idle')
+        self.cfg = {'IDLE_PATTERN': 'wave', 'IDLE_AFTER_S': '900'}
+
+    def says(self, spec, **s):
+        return ' '.join(self.pb.outcome(spec, s, self.cfg, opens='2026-12-03T15:30'))
+
+    def test_idle_shows_now_until_a_restart(self):
+        t = self.says('tree', leds='tree', idle_pattern='tree (pb-idle)')
+        self.assertIn('Showing now: tree (pb-idle)', t)
+        self.assertIn('until pb-listener next restarts', t)
+        self.assertIn('Pi deploy', t)
+        self.assertIn('back to IDLE_PATTERN=wave', t)
+
+    def test_a_lit_problem(self):
+        t = self.says('tree', leds='cast')
+        self.assertIn('Not showing yet: a problem is lit', t)
+        self.assertIn('15 min after the last cast', t)
+        self.assertIn('pb-idle now', t)
+        self.assertIn('until pb-listener next restarts', t)
+
+    def test_night(self):
+        t = self.says('tree', leds='night')
+        self.assertIn("Not showing yet: it's night", t)
+        self.assertIn('Thu 15:30', t)
+        self.assertNotIn('morning', t)
+
+    def test_circuit_duel_preview(self):
+        self.assertIn('a circuit is running', self.says('tree', leds='circuit'))
+        self.assertIn('a duel is running', self.says('tree', leds='duel'))
+        self.assertIn('setting a problem', self.says('tree', leds='preview'))
+
+    def test_the_default_lasts(self):
+        t = self.says('wave', leds='wave', idle_pattern='wave (pb-idle)')
+        self.assertIn('stays after a restart', t)
+        self.assertNotIn('until pb-listener next restarts', t)
+        t = self.says('default', leds='wave', idle_pattern='wave (IDLE_PATTERN)')
+        self.assertIn('Showing now: wave (IDLE_PATTERN)', t)
+        self.assertNotIn('restarts', t)
+
+    def test_tour_and_off(self):
+        t = self.says('tour', leds='glisten', idle_pattern='glisten (tour 1/11)')
+        self.assertIn('back to the default, IDLE_PATTERN=wave', t)
+        self.assertIn('until pb-listener next restarts', t)
+        self.assertIn('LEDs off now', self.says('off', leds='off'))
+
+    def test_every_command_says_something(self):
+        for spec in patterns.NAMES + ['cycle', 'tour', 'default', 'off']:
+            for leds in (None, 'dark', 'night', 'cast', 'circuit', 'duel', 'preview', 'off', 'tree'):
+                with self.subTest(spec=spec, leds=leds):
+                    self.assertTrue(self.says(spec, leds=leds))
 
 
 class Teaser(unittest.TestCase):
@@ -410,6 +641,17 @@ class PbIdle(unittest.TestCase):
         r.step(self.clock.t)
         self.assertEqual(r.anim.name, 'glisten')
         self.assertIsNone(r.stats()['idle_override'])
+
+    def test_positions_reach_the_tree(self):
+        r = self.make(IDLE_PATTERN='tree')
+        r.step(self.clock.t)
+        self.assertFalse(r.anim.cur[1].pos.real)        # no holds table yet: the grid
+        pos, hands = common.hold_positions(live_rows())
+        r.set_positions(pos, hands)
+        run_for(r, self.clock, 1, dt=0.1)
+        self.assertEqual(r.ctx['hold_pos'], pos)
+        self.assertTrue(r.anim.cur[1].pos.real)
+        self.assertEqual(r.stats()['leds'], 'tree')
 
     def test_benchmarks_reach_the_teaser(self):
         r = self.make(IDLE_PATTERN='teaser')

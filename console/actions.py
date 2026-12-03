@@ -47,13 +47,9 @@ def pattern_names():
     try:
         import patterns
         return [(n, patterns.PATTERNS[n].about) for n in patterns.NAMES]
-    except Exception:
-        return [(n, '') for n in ('glisten', 'chase', 'lava', 'breathe', 'aurora', 'rain', 'ripples',
-                                  'fireflies', 'teaser', 'wave')]
+    except Exception:                   # the helper's copy (pi/tests checks the two match)
+        return [(n, '') for n in helper().PATTERNS]
 
-
-PATTERNS = [n for n, _ in pattern_names()]
-IDLE_CMDS = PATTERNS + ['cycle', 'tour', 'default', 'now', 'off']
 
 _helper = None
 
@@ -74,6 +70,22 @@ def helper():
         loader.exec_module(mod)
         _helper = mod
     return _helper
+
+
+PATTERNS = [n for n, _ in pattern_names()]
+IDLE_CMDS = PATTERNS + ['cycle', 'tour', 'default', 'now', 'off']
+TRY_NOW = ('Lasts until the listener next restarts (a Pi deploy, a settings change or the Monday reboot), '
+           'then back to IDLE_PATTERN. Make default keeps it.')
+
+
+def idle_describe(cmd):
+    """What the idle action says before it runs (the output then says what the board did)."""
+    if cmd in PATTERNS or cmd in ('cycle', 'tour'):
+        return ('Show %s now (at the next idle if a problem is lit, when the board lights if it is night). %s'
+                % ({'cycle': 'the cycle (IDLE_CYCLE)', 'tour': 'every pattern for 60 s'}.get(cmd, cmd), TRY_NOW))
+    return {'default': 'Back to the default pattern (IDLE_PATTERN in config.env)',
+            'now': 'Go idle now (clears a lit problem; not at night)',
+            'off': 'LEDs off now and when idle (casts still light), until Default or the listener restarts'}[cmd]
 
 
 def config_keys():
@@ -174,7 +186,7 @@ def build(kind, args):
         cmd = args.get('cmd')
         if cmd not in IDLE_CMDS:
             raise Invalid('idle: one of %s' % ', '.join(IDLE_CMDS))
-        return remote_action('idle %s' % cmd, 'pb-idle %s' % cmd, 'pb-idle %s' % cmd, timeout=30)
+        return remote_action('idle %s' % cmd, 'pb-idle %s' % cmd, idle_describe(cmd), timeout=30)
     if kind == 'brightness':
         try:
             v = round(float(args.get('value')), 2)
@@ -231,6 +243,9 @@ def build(kind, args):
             '%s=%s' % (k, values[k]) for k in sorted(values))
         what += (' The listener restarts (the board goes dark for a moment) for %s.' % ', '.join(restart) if restart
                  else ' No restart: these are re-read.')
+        if 'IDLE_PATTERN' in values:
+            what += (' From then on idle shows %s, after every restart too; a lit problem is cleared, and a '
+                     'pattern tried with Show now ends.' % values['IDLE_PATTERN'])
         return remote_action('config-set %s' % ' '.join(sorted(values)),
                              helper_cmd('config-set', *('%s=%s' % (k, values[k]) for k in sorted(values))),
                              what, confirm=True, busy=bool(restart), config='keep')

@@ -15,6 +15,7 @@ import os
 import random
 import sys
 import tempfile
+import types
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -248,7 +249,9 @@ class Listener(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         L = pb_listener.Listener.__new__(pb_listener.Listener)
         L.cfg, L.status, L.status_path = {}, {'error_count': 0, 'last_error': None}, None
-        L.mirror_map, L.holds_source = None, None
+        L.mirror_map, L.holds_source, L.hold_pos = None, None, None
+        self.positions = []         # what reached the renderer for the idle patterns (tree.py)
+        L.leds = types.SimpleNamespace(set_positions=lambda pos, hands: self.positions.append((pos, hands)))
         L.holds_cache = os.path.join(self.tmp.name, 'holds.json')
         L.holds_wanted = asyncio.Event()
         self.L = L
@@ -291,6 +294,24 @@ class Listener(unittest.TestCase):
         self.assertEqual(self.L.holds_source, 'cache')
         self.assertEqual(self.L.mirror_map, MIRROR)
         self.assertTrue(board.holds_loaded())
+
+    def test_positions_reach_the_patterns_once(self):
+        rows = seed_rows()
+        hands = 0
+        for r in rows:
+            if r['kind'] == 'hand':
+                n = board.hold_number(r['id'])
+                r['x'], r['y'] = (n - 1) % 19 * 5 + 2.5, 90 - (n - 1) // 19 * 7
+                hands += 1
+        supa.fetch_holds = lambda cfg: rows
+        self.run_loop()
+        pos, cells = self.positions[-1]
+        self.assertEqual(len(pos), hands)
+        self.assertEqual(cells, frozenset(pos))
+        self.assertEqual(self.L.status['hold_positions'], hands)
+        sent = len(self.positions)
+        self.run_loop()                                 # the same holds again: nothing new for the patterns
+        self.assertEqual(len(self.positions), sent)
 
     def test_nothing_at_all_is_the_formula(self):
         def down(cfg):

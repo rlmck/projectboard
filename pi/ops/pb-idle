@@ -20,8 +20,13 @@
 Run as pi (or with sudo). It writes the choice to /run/projectboard/idle-pattern
 and sends pb-listener SIGUSR2; the listener's LED thread picks it up. It never
 stops the listener, never cuts into a lit problem (the choice shows at the next
-idle), and night still wins. Permanent choice: IDLE_PATTERN in config.env, deploy.
+idle), and night still wins. After sending it says plainly what will happen
+(outcome()): showing now, or when it will show, and that it lasts only until
+pb-listener next restarts (every Pi deploy, a settings change and the Monday
+reboot restart it). Permanent choice: IDLE_PATTERN in config.env (PB Console:
+Board -> Pattern -> Make default, or Advanced -> Config).
 """
+import datetime
 import json
 import os
 import signal
@@ -78,6 +83,84 @@ def show():
                           % s.get('brightness_scale', 1.0)))
 
 
+RESTARTS = 'a Pi deploy, a settings change or the Monday reboot'
+BUSY = {'cast': 'a problem is lit', 'circuit': 'a circuit is running', 'duel': 'a duel is running',
+        'preview': "someone's setting a problem (live LEDs)"}
+
+
+def _when(iso):
+    """'2026-12-03T15:30' -> 'Thu 15:30'."""
+    try:
+        t = datetime.datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return None
+    return t.strftime('%a %H:%M')
+
+
+def outcome(spec, s, cfg, opens=None):
+    """What the board will do now that spec was sent, in plain words: a list of lines.
+    s is listener.json read back after sending, cfg config.env, opens when night next
+    ends (ISO, London) or None."""
+    s, cfg = s or {}, cfg or {}
+    default = (cfg.get('IDLE_PATTERN') or patterns.idle.FALLBACK).strip().lower()
+    leds = s.get('leds')
+    what = {'tour': 'the tour', 'cycle': 'the cycle (IDLE_CYCLE)', 'default': 'the default (IDLE_PATTERN=%s)' % default,
+            'off': 'LEDs off'}.get(spec, spec)
+    out = []
+    if spec == 'off':
+        out.append('LEDs off now (a lit problem too) and dark when idle; casts still light. '
+                   'Default (or a pattern) turns idle back on.')
+    elif leds in BUSY:
+        try:
+            after = int(float(cfg.get('IDLE_AFTER_S') or 900)) // 60
+        except ValueError:
+            after = 15
+        out.append('Not showing yet: %s. %s shows when the board next goes idle (%s), or straight away with '
+                   '"pb-idle now" (PB Console: Idle now).' % (
+                       BUSY[leds], what[0].upper() + what[1:],
+                       '%d min after the last cast' % after if leds == 'cast' else
+                       'when it ends' if leds in ('circuit', 'duel') else 'when they save or cancel'))
+    elif leds == 'night':
+        out.append("Not showing yet: it's night, the LEDs are dark. %s shows when the board lights%s." % (
+            what[0].upper() + what[1:], ' at ' + _when(opens) if _when(opens) else ''))
+    elif leds == 'dark':
+        out.append('Not showing: idle is dark (IDLE_ANIMATION=off, or Glisten failed: journalctl -u pb-listener).')
+    elif leds is None:
+        out.append("Sent, but the listener didn't say what it's showing (is it running?).")
+    else:
+        out.append('Showing now: %s.' % (s.get('idle_pattern') or leds))
+    if spec in patterns.PATTERNS or spec in ('cycle', 'tour'):
+        if spec == 'tour':
+            out.append('After the tour (%d patterns, %d s each) it goes back to the default, IDLE_PATTERN=%s.'
+                       % (len(patterns.NAMES), patterns.TOUR_S, default))
+        if spec == default:
+            out.append('That is also the default (IDLE_PATTERN), so it stays after a restart.')
+        else:
+            out.append('Only until pb-listener next restarts (%s): then back to IDLE_PATTERN=%s. '
+                       'To keep it, make it the default (IDLE_PATTERN in config.env).' % (RESTARTS, default))
+    elif spec == 'off':
+        out.append('Off lasts until Default, a pattern, or pb-listener next restarts (%s).' % RESTARTS)
+    return out
+
+
+def opens_at():
+    """When night next ends (ISO, London time), or None."""
+    try:
+        cfg = modelib.load_config()
+        now = modelib.london_now()
+        when, after = modelib.next_change(now, cfg, modelib.read_stay_on(cfg, now), modelib.read_wake(cfg, now))
+    except Exception:
+        return None
+    return when.isoformat(timespec='minutes') if when and after == 'day' else None
+
+
+def config():
+    try:
+        return modelib.load_config()
+    except OSError:
+        return dict(modelib.DEFAULTS)
+
+
 def send(spec):
     pid = listener_pid()
     tmp = CHOICE + '.tmp'
@@ -90,22 +173,14 @@ def send(spec):
     s = status()
     leds = s.get('leds')
     print('sent %r to pb-listener' % spec)
-    if leds == 'cast':
-        print('a problem is lit: this shows when the board next goes idle (pb-idle now goes idle now)')
-    elif leds == 'night':
-        print("it's night: the board stays dark; this shows in the morning (until a restart)")
-    elif leds == 'off':
-        print('the board is off (pb-idle off): casts still light; pb-idle default turns idle back on')
-    elif leds == 'dark':
-        print('idle is dark (IDLE_ANIMATION=off, or Glisten failed: see journalctl -u pb-listener)')
-    else:
-        print('showing now   %s' % (s.get('idle_pattern') or leds))
+    for line in outcome(spec, s, config(), opens_at() if leds == 'night' else None):
+        print(line)
     return leds
 
 
 def tour():
     leds = send('tour')
-    if leds in ('cast', 'night', 'dark', None):
+    if leds not in patterns.PATTERNS:     # not showing yet: nothing to follow
         return 0
     start = time.time()
     names = patterns.NAMES

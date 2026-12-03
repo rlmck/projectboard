@@ -57,7 +57,7 @@ import leds as ledlib  # noqa: E402
 import mode as modelib  # noqa: E402
 import renderer  # noqa: E402
 import supa  # noqa: E402
-from patterns import teaser  # noqa: E402
+from patterns import common as patcommon, teaser  # noqa: E402
 
 from websockets.asyncio.client import connect  # noqa: E402
 
@@ -141,6 +141,7 @@ class Listener:
         self.stop = asyncio.Event()
         self.mirror_map = None
         self.holds_source = None      # where the LEDs come from: supabase | cache | formula
+        self.hold_pos = None          # the hand holds' places for the patterns (patterns/common.hold_positions)
         self.mode, self.mode_reason = modelib.mode_now(self.cfg)
         self.leds = renderer.Renderer(self.strip, self.cfg, self.mode == 'night', log, warn, err)
         self.circuit_opts = circuit.options(self.cfg, warn)     # the map and finish levels (contract 8.3)
@@ -268,10 +269,15 @@ class Listener:
         self.mirror_map = mm
         self.centre = duellib.centre_holds(rows)
         self.holds_source = source
-        if changed or source != self.status.get('holds_source'):
-            log('holds loaded from %s: %d (%d with an LED), %d mirror pairs' % (
-                source, len(leds), sum(1 for v in leds.values() if v is not None), len(mm)))
-        self.set(holds=len(leds), holds_source=source, mirror_map_at=time.time())
+        pos, hands = patcommon.hold_positions(rows)
+        moved = pos != self.hold_pos
+        if moved:                   # only when they change: tree.py re-lays itself out on a new set
+            self.hold_pos = pos
+            self.leds.set_positions(pos, hands)
+        if changed or moved or source != self.status.get('holds_source'):
+            log('holds loaded from %s: %d (%d with an LED), %d mirror pairs, %d placed for the idle patterns' % (
+                source, len(leds), sum(1 for v in leds.values() if v is not None), len(mm), len(pos)))
+        self.set(holds=len(leds), holds_source=source, mirror_map_at=time.time(), hold_positions=len(pos))
         return changed
 
     def holds_unknown(self, what, ids):

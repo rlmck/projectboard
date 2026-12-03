@@ -66,7 +66,11 @@ HHMM = re.compile(r'^([01][0-9]|2[0-3]):[0-5][0-9]$')
 HOURS = re.compile(r'^(closed|([01][0-9]|2[0-3]):[0-5][0-9]-(([01][0-9]|2[0-3]):[0-5][0-9]|24:00))$')   # mode.py's HOURS_RX
 DAYS = ('MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN')
 NIGHT = {'auto': '', 'day': 'day', 'night': 'night'}
-PATTERNS = ('glisten', 'chase', 'lava', 'breathe', 'aurora', 'rain', 'ripples', 'fireflies', 'teaser', 'wave')
+# The idle patterns IDLE_PATTERN / IDLE_CYCLE may name: a copy of pi/listener/patterns' NAMES (this
+# runs as root with -I, so it doesn't import the listener's code). pi/tests/test_patterns.py fails
+# when the two differ: a new pattern goes in both, in the same order.
+PATTERNS = ('glisten', 'chase', 'lava', 'breathe', 'aurora', 'rain', 'ripples', 'fireflies', 'teaser', 'wave',
+            'tree')
 NM_DIR = '/etc/NetworkManager/system-connections'
 SECRET_LINE = re.compile(r'^\s*([A-Za-z0-9_-]*(psk|password|passwd|secret|private-key|wep-key\d*|pin)[A-Za-z0-9_-]*)\s*=',
                          re.I)

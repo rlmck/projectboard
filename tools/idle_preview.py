@@ -264,6 +264,13 @@ def main(argv):
         except Exception as e:
             where = 'a made-up problem (benchmarks not loaded: %s)' % e
     ctx = {'benchmarks': teaser.from_rows(rows)}
+    try:            # the hand holds' places, as the listener hands them to the tree (patterns/common.py)
+        with open(os.path.join(ROOT, 'app', 'hold_map.json'), encoding='utf-8') as f:
+            hm = json.load(f)
+        ctx['hold_pos'], ctx['hand_cells'] = patterns.common.hold_positions(
+            [{'id': k, 'kind': 'hand', 'x': v.get('x'), 'y': v.get('y')} for k, v in hm.items() if k.startswith('hold')])
+    except (OSError, ValueError, AttributeError) as e:
+        print('  hold positions not loaded (the tree draws on the grid): %s' % e)
     print('teaser: %s' % where)
     meta, packed = [], []
     plans = [(n, patterns.Plan([n]), a.seconds, patterns.PATTERNS[n].about) for n in patterns.NAMES]

@@ -226,7 +226,9 @@ class Console:
                           'plan': listener.get('idle_plan'), 'override': listener.get('idle_override'),
                           'scale': listener.get('brightness_scale', 1.0), 'mode': p.get('mode'),
                           'screen_off': p.get('screen_off_flag'), 'config': _night_cfg(p.get('config_env')),
-                          'schedule': p.get('mode_info')},
+                          'schedule': p.get('mode_info'),
+                          'pattern_note': tiles.pattern_note(listener, _night_cfg(p.get('config_env')),
+                                                             p.get('mode_info'))},
                 'casts_5min': p.get('casts_5min'), 'metrics': tiles.metrics(p, lap)}
 
 

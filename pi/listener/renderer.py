@@ -115,7 +115,9 @@ class Renderer:
         self.override_spec = None
         self.dark = False           # pb-idle off: idle stays dark (casts still light)
         self.scale = 1.0            # pb-idle brightness: everything written dimmed to this
-        self.ctx = {'benchmarks': []}       # shared with the patterns (the teaser reads it)
+        # Shared with the patterns: the teaser reads benchmarks; the tree hold_pos / hand_cells
+        # (patterns/common.hold_positions; empty = the grid). Each replaced whole, never edited.
+        self.ctx = {'benchmarks': [], 'hold_pos': {}, 'hand_cells': frozenset()}
         self._lock = threading.Lock()
         self._cmds = []
         self._wake = threading.Event()
@@ -194,6 +196,10 @@ class Renderer:
     def set_benchmarks(self, benchmarks):
         """[(name, {cell: role})] for the teaser (patterns/teaser.py from_rows)."""
         self._post(('benchmarks', benchmarks))
+
+    def set_positions(self, pos, hands):
+        """The hand holds' places, {cell: (x, y)} in grid units, and their cells (for tree.py)."""
+        self._post(('positions', (dict(pos or {}), frozenset(hands or ()))))
 
     def start(self):
         self._thread = threading.Thread(target=self.run, name='leds', daemon=True)
@@ -356,6 +362,8 @@ class Renderer:
                 self._set_pattern(arg, now)
             elif kind == 'benchmarks':
                 self.ctx['benchmarks'] = list(arg or [])
+            elif kind == 'positions':
+                self.ctx['hold_pos'], self.ctx['hand_cells'] = arg
         if self.state is None:
             self._go_idle(now, 'start')
         if self.state == CAST and now - self.cast_at >= self.idle_after:

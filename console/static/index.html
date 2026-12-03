@@ -60,7 +60,8 @@
           <div class="ctl-row"><span class="ctl-label">LEDs</span>
             <div class="seg"><button class="btn small" data-act="idle" data-cmd="now">Idle now</button><button class="btn small" data-act="idle" data-cmd="off">Off</button><button class="btn small" data-act="idle" data-cmd="default">Default</button></div></div>
           <div class="ctl-row"><span class="ctl-label">Pattern</span>
-            <select id="ov-pattern" aria-label="Idle pattern"></select><button class="btn small" id="ov-pattern-set">Show</button></div>
+            <select id="ov-pattern" aria-label="Idle pattern"></select><button class="btn small" id="ov-pattern-set" title="pb-idle: now, until the listener next restarts">Show now</button><button class="btn small" id="ov-pattern-default" title="IDLE_PATTERN in config.env: kept after restarts (restarts the listener)">Make default</button></div>
+          <p id="ov-pattern-note" class="note"></p>
           <div class="ctl-row"><span class="ctl-label">Brightness</span>
             <input id="ov-bright" type="range" min="5" max="100" step="5" value="100" aria-label="Brightness"><output id="ov-bright-out">100%</output><button class="btn small" id="ov-bright-set">Set</button></div>
           <div class="ctl-row"><span class="ctl-label">Stay on</span>

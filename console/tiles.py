@@ -166,6 +166,34 @@ def _hhmm(iso, now_iso=None):
     return t.strftime('%H:%M') if same else t.strftime('%a %H:%M')
 
 
+RESTARTS = 'a Pi deploy, a settings change or the Monday reboot'
+BUSY = {'cast': 'a problem is lit', 'circuit': 'a circuit is running', 'duel': 'a duel is running',
+        'preview': "someone's setting a problem"}
+
+
+def pattern_note(listener, cfg, schedule=None):
+    """The Board tile's line under Pattern: what idle shows, whether it lasts past a listener
+    restart, and when it shows if the board is busy or it's night. Plain words for Ross."""
+    s, cfg, sc = listener or {}, cfg or {}, schedule or {}
+    default = (cfg.get('IDLE_PATTERN') or 'glisten').strip().lower()
+    override, leds = s.get('idle_override'), s.get('leds')
+    if override == 'off':
+        text = 'LEDs off by hand, until Default or the listener restarts (%s). Default: %s.' % (RESTARTS, default)
+    elif override and override != default:
+        text = ('Trying %s, only until the listener restarts (%s); then back to the default, %s. '
+                'Make default keeps it.' % (override, RESTARTS, default))
+    else:
+        text = 'Default: %s (IDLE_PATTERN), kept after restarts.' % default
+    if override != 'off':
+        if leds in BUSY:
+            text += ' Not showing yet: %s; it shows at the next idle (or Idle now).' % BUSY[leds]
+        elif leds == 'night':
+            when = sc.get('next_change') if sc.get('next_mode') == 'day' else None
+            text += " Not showing yet: it's night%s." % (
+                ', the board lights ' + _hhmm(when, sc.get('now')) if when else '')
+    return text
+
+
 def schedule_tile(info, mode_line=None):
     """Day/night from the opening hours (mode.py --json). Amber while anything overrides the
     hours (the stay-on override, NIGHT_FORCE, night mode off), so it's never forgotten."""

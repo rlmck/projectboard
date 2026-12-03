@@ -9,14 +9,15 @@ renderer, which then leaves idle dark. Pure: the clock comes in as t.
 """
 import math
 
-from . import aurora, breathe, chase, fireflies, glisten, lava, rain, ripples, teaser, wave
+from . import aurora, breathe, chase, fireflies, glisten, lava, rain, ripples, teaser, tree, wave
 from .common import CELLS, mix, smooth, to_leds
 
 import board
 
 # The tour's order, and every name IDLE_PATTERN, IDLE_CYCLE and pb-idle take.
 PATTERNS = {c.name: c for c in (glisten.Glisten, chase.Chase, lava.Lava, breathe.Breathe, aurora.Aurora,
-                                rain.Rain, ripples.Ripples, fireflies.Fireflies, teaser.Teaser, wave.Wave)}
+                                rain.Rain, ripples.Ripples, fireflies.Fireflies, teaser.Teaser, wave.Wave,
+                                tree.Tree)}
 NAMES = list(PATTERNS)
 CROSSFADE = 3.0             # s, one pattern into the next
 TOUR_S = 60.0               # s a pattern in pb-idle's tour

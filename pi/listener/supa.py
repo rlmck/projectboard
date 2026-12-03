@@ -37,9 +37,10 @@ def fetch_problem(cfg, name):
 
 
 def fetch_holds(cfg):
-    """This wall's holds (db/41, contract 6.4): id, name, kind, LED, mirror partner."""
+    """This wall's holds (db/41, contract 6.4): id, name, kind, LED, mirror partner, and
+    x, y (percent of the board image) for the idle patterns that follow the real holds (tree)."""
     rows = _retry_once(lambda: _get(cfg, 'holds', {
-        'select': 'id,name,kind,led,mirror', 'wall': 'eq.' + cfg['BOARD_WALL'], 'order': 'id', 'limit': '2000'}))
+        'select': 'id,name,kind,led,mirror,x,y', 'wall': 'eq.' + cfg['BOARD_WALL'], 'order': 'id', 'limit': '2000'}))
     if not isinstance(rows, list):
         raise ValueError('holds lookup returned %s' % type(rows).__name__)
     return rows
