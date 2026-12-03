@@ -80,7 +80,7 @@ run() { if [ $DRY -eq 1 ]; then echo "   would run: $*"; else echo "   $*"; "$@"
 # once, 30 Oct 2026, and the listener didn't start): refuse a deploy that misses one.
 for f in "$SRC"/listener/*.py; do
     case "$(basename "$f")" in
-        board.py|circuit.py|supa.py|power.py|renderer.py|pb_listener.py|leds.py|mode.py) ;;
+        board.py|circuit.py|duel.py|supa.py|power.py|renderer.py|pb_listener.py|leds.py|mode.py) ;;
         *) echo "!! listener/$(basename "$f") isn't in install.sh's file lists: add it"; exit 1 ;;
     esac
 done
@@ -108,7 +108,7 @@ lput() {   # lput NAME MODE: listener/NAME into the version being built
     put "listener/$1" "$LDEST/$1" "$2"
     if [ ${#CHANGED[@]} -gt "$n" ]; then LCHANGED=1; CHANGED+=("$LIVE/$1"); fi
 }
-for f in board.py circuit.py supa.py power.py renderer.py; do lput "$f" 0644; done
+for f in board.py circuit.py duel.py supa.py power.py renderer.py; do lput "$f" 0644; done
 # patterns: /opt/projectboard/listener/patterns/*.py
 for f in "$SRC"/listener/patterns/*.py; do lput "patterns/$(basename "$f")" 0644; done
 # glisten.py moved into listener/patterns/ (28 Oct 2026): remove the old copy.
