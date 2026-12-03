@@ -4,7 +4,9 @@
 Supabase Realtime broadcasts on board:<wall> -> the WS2801 strip: `cast_problem`
 lights a problem, `cast_circuit` runs a circuit (circuit.py), `stop` ends it,
 `show_circuit` lights a circuit's holds all at once, as a problem (contract 8.7),
-`preview_holds` lights the holds someone is setting on Create/Edit (contract 9).
+`preview_holds` lights the holds someone is setting on Create/Edit (contract 9),
+`cast_duel` runs a duel on both halves at once and `duel_out` ends it with its
+result (duel.py, contract 11: while a duel runs every other cast is ignored).
 Built to docs/cast-contract.md; the resilience rules are in the local
 docs/pi4-listener-kiosk-plan.md, section R1:
 
@@ -50,6 +52,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import board  # noqa: E402
 import circuit  # noqa: E402
+import duel as duellib  # noqa: E402
 import leds as ledlib  # noqa: E402
 import mode as modelib  # noqa: E402
 import renderer  # noqa: E402
@@ -141,12 +144,16 @@ class Listener:
         self.mode, self.mode_reason = modelib.mode_now(self.cfg)
         self.leds = renderer.Renderer(self.strip, self.cfg, self.mode == 'night', log, warn, err)
         self.circuit_opts = circuit.options(self.cfg, warn)     # the map and finish levels (contract 8.3)
+        self.duel_opts = duellib.options(self.cfg, warn)        # the divider's level, the time limit (contract 11)
+        self.centre = frozenset()     # the centre line: hand holds that are their own mirror partner (the duel's divider)
+        self.duel_previews = set()    # preview sessions already logged as ignored during this duel
         now = time.time()
         self.status = {
             'pid': os.getpid(), 'started_at': now, 'mode': self.mode, 'mode_reason': self.mode_reason,
             'state': 'starting', 'connected_since': None, 'disconnected_since': now,
             'last_message_at': None, 'last_cast_at': None, 'last_cast_name': None,
-            'casts_shown': 0, 'circuits_shown': 0, 'casts_ignored_night': 0, 'error_count': 0, 'last_error': None,
+            'casts_shown': 0, 'circuits_shown': 0, 'duels_shown': 0, 'casts_ignored_night': 0,
+            'casts_ignored_duel': 0, 'error_count': 0, 'last_error': None,
             'mirror_map_at': None, 'holds': None, 'holds_source': None, 'last_preview_at': None, 'updated_at': now,
             'leds': None, 'idle_pattern': None, 'idle_plan': None, 'idle_override': None, 'benchmarks': None,
             'idle_fps': None, 'idle_frame_ms': None, 'idle_capped_frames': 0, 'led_write_errors': 0,
@@ -259,6 +266,7 @@ class Listener:
         changed = leds != board._LEDS or mm != self.mirror_map
         board.set_holds(leds)
         self.mirror_map = mm
+        self.centre = duellib.centre_holds(rows)
         self.holds_source = source
         if changed or source != self.status.get('holds_source'):
             log('holds loaded from %s: %d (%d with an LED), %d mirror pairs' % (
@@ -339,7 +347,8 @@ class Listener:
             if job:
                 kind, args = job[0], job[1:]
                 fn, what = {'circuit': (self.show_circuit, 'circuit'),
-                            'view': (self.show_circuit_view, 'circuit view')}.get(kind, (self.show, 'cast'))
+                            'view': (self.show_circuit_view, 'circuit view'),
+                            'duel': (self.show_duel, 'duel')}.get(kind, (self.show, 'cast'))
                 try:
                     await fn(*args)
                 except Exception as e:
@@ -428,7 +437,55 @@ class Listener:
             name, ' mirrored' if mirror else '', run.L, 'moves until stopped' if run.endless else '%d moves' % run.moves,
             interval, circuit.laps_text(laps), token or '-', (time.monotonic() - t0) * 1000))
 
+    async def show_duel(self, name, interval, token, tag, t0):
+        """cast_duel (contract 11): the circuit by name, left as stored, right mirrored through
+        the holds table, the centre line as the divider; both halves on one clock."""
+        row = await asyncio.to_thread(supa.fetch_circuit, self.cfg, name)
+        if self.pending:
+            log('duel %r superseded by %r before it started' % (name, self.pending[1]))
+            return
+        if token in self.recent_stops():
+            log('duel %r not started: stopped while it was fetched, run %s' % (name, token))
+            return
+        if row is None:
+            warn('unknown circuit %r: board left as it is (duel)' % name)
+            return
+        if self.mirror_map is None:
+            self.error('duel %r skipped: no mirror map loaded (the right half needs it)' % name)
+            return
+        if self.leds.duel_running():
+            log('duel %r ignored: duel running%s' % (name, tag))
+            return
+        centre = getattr(self, 'centre', frozenset())
+        if not centre:
+            warn('duel %r: no centre-line holds loaded: no divider' % name)
+        opts = getattr(self, 'duel_opts', None) or duellib.options(self.cfg, warn)
+        copts = getattr(self, 'circuit_opts', None) or circuit.options(self.cfg, warn)
+        d = duellib.Duel(name, row.get('hold_sequence'), row.get('start_count'), interval, self.mirror_map,
+                         centre, token, tag, map_level=copts['map_level'], divider_level=opts['divider_level'])
+        if d.dropped:
+            warn('duel %r: hold ids with no LED ignored: %s' % (name, d.dropped))
+            self.holds_unknown('duel %r' % name, row.get('hold_sequence'))
+        if self.mode == 'night':
+            log('duel %r ignored: night began while it was fetched' % name)
+            return
+        self.duel_previews = set()
+        self.leds.duel(d)           # the countdown starts now
+        self.status['duels_shown'] = self.status.get('duels_shown', 0) + 1
+        self.set(last_cast_at=time.time(), last_cast_name='duel: ' + name)
+        log(d.started_line())
+
     # -- casts --------------------------------------------------------------
+
+    def duel_ignores(self, what, tag=''):
+        """While a duel runs every other cast is ignored and logged (contract 11): a phone's cast
+        at the party mustn't wipe out a duel. True if it's ignored."""
+        leds = getattr(self, 'leds', None)
+        if leds is None or not hasattr(leds, 'duel_running') or not leds.duel_running():
+            return False
+        self.status['casts_ignored_duel'] = self.status.get('casts_ignored_duel', 0) + 1
+        log('%s ignored: duel running%s' % (what, tag))
+        return True
 
     def cast_wake(self, what):
         """A cast at night wakes the board for CAST_WAKE_MIN minutes, and a cast while it's
@@ -471,6 +528,8 @@ class Listener:
             warn('cast_problem with a bad mirror ignored: %s' % clip(body))
             return
         tag = board.origin(body)            # ' [wall, guest]': PB Console's Activity reads it
+        if self.duel_ignores('cast %r%s' % (name, ' mirrored' if mirror else ''), tag):
+            return
         if not self.cast_wake('cast %r' % name):
             self.status['casts_ignored_night'] += 1
             log('cast %r%s ignored: night mode%s' % (name, ' mirrored' if mirror else '', tag))
@@ -510,6 +569,8 @@ class Listener:
         if laps is None and loop is not None:
             laps = 0 if loop else 1
         tag = board.origin(body)
+        if self.duel_ignores('circuit %r' % name, tag):
+            return
         if token is not None and token in self.recent_stops():
             log('circuit %r not started: its stop arrived first, run %s%s' % (name, token, tag))
             return
@@ -533,6 +594,8 @@ class Listener:
             warn('show_circuit with a bad circuit_name ignored: %s' % clip(body))
             return
         tag = board.origin(body)
+        if self.duel_ignores('circuit view %r' % name, tag):
+            return
         if not self.cast_wake('circuit view %r' % name):
             self.status['casts_ignored_night'] += 1
             log('circuit view %r ignored: night mode%s' % (name, tag))
@@ -565,6 +628,10 @@ class Listener:
         if token is not None and (not isinstance(token, str) or not 1 <= len(token) <= 64):
             warn('stop with a bad run token ignored: %s' % clip(body))
             return
+        leds = getattr(self, 'leds', None)
+        if token is None and leds is not None and hasattr(leds, 'duel_running') and leds.duel_running():
+            log('stop received: run any%s: ignored, duel running (a duel needs its own run)' % board.origin(body))
+            return
         if token is None:
             self.stop_any_at = time.monotonic()
         else:
@@ -592,6 +659,14 @@ class Listener:
         if body.get('end') is True:
             self.leds.preview_end(token)
             return
+        if hasattr(self.leds, 'duel_running') and self.leds.duel_running():
+            seen = getattr(self, 'duel_previews', None)
+            if seen is None:
+                seen = self.duel_previews = set()
+            if token not in seen and len(seen) < 50:     # once a session: they come on every tap
+                seen.add(token)
+                self.duel_ignores('preview %s' % token)
+            return
         try:
             sel = board.check_preview(body)
         except ValueError as e:
@@ -608,8 +683,53 @@ class Listener:
         self.leds.preview(token, out, body.get('show') is True)
         self.status['last_preview_at'] = time.time()
 
+    def on_duel(self, body):
+        """cast_duel (contract 11): circuit_name, interval (1-10 s a move, as cast_circuit), run
+        (required: duel_out and stop name it), plus source/signed_in."""
+        if not isinstance(body, dict):
+            warn('cast_duel with a non-object payload ignored: %s' % clip(body))
+            return
+        name, interval, token = body.get('circuit_name'), body.get('interval'), body.get('run')
+        if not isinstance(name, str) or not 1 <= len(name) <= 60:
+            warn('cast_duel with a bad circuit_name ignored: %s' % clip(body))
+            return
+        if isinstance(interval, bool) or not isinstance(interval, (int, float)) \
+                or not circuit.MIN_INTERVAL <= interval <= circuit.MAX_INTERVAL:
+            warn('cast_duel with a bad interval ignored: %s' % clip(body))
+            return
+        if not isinstance(token, str) or not 1 <= len(token) <= 64:
+            warn('cast_duel with a bad run token ignored: %s' % clip(body))
+            return
+        tag = board.origin(body)
+        if self.duel_ignores('duel %r' % name, tag):
+            return
+        if token in self.recent_stops():
+            log('duel %r not started: its stop arrived first, run %s%s' % (name, token, tag))
+            return
+        if not self.cast_wake('duel %r' % name):
+            self.status['casts_ignored_night'] += 1
+            log('duel %r ignored: night mode%s' % (name, tag))
+            self.write_status()
+            return
+        log('duel received: %r, %g s a move%s' % (name, interval, tag))
+        self.pending = ('duel', name, float(interval), token, tag, time.monotonic())
+        self.cast_ready.set()
+
+    def on_duel_out(self, body):
+        """duel_out (contract 11): run (the duel's token), side 'left' | 'right' | 'both' off."""
+        if not isinstance(body, dict):
+            warn('duel_out with a non-object payload ignored: %s' % clip(body))
+            return
+        token, side = body.get('run'), body.get('side')
+        if not isinstance(token, str) or not 1 <= len(token) <= 64 or side not in duellib.SIDES:
+            warn('duel_out with a bad run or side ignored: %s' % clip(body))
+            return
+        log('duel_out received: %s off, run %s%s' % (side, token, board.origin(body)))
+        if not self.leds.duel_out(token, side):
+            log('duel_out for run %s ignored: not the duel going' % token)
+
     EVENTS = {'cast_problem': on_cast, 'cast_circuit': on_circuit, 'stop': on_stop, 'preview_holds': on_preview,
-              'show_circuit': on_show_circuit}
+              'show_circuit': on_show_circuit, 'cast_duel': on_duel, 'duel_out': on_duel_out}
 
     # -- the socket ---------------------------------------------------------
 

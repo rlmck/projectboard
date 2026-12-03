@@ -1544,6 +1544,7 @@
     .hold-dot.start  { border-color: var(--start); background: var(--start-a28); }
     .hold-dot.int    { border-color: var(--int); background: var(--int-a24); }
     .hold-dot.finish { border-color: var(--finish); background: var(--finish-a30); }
+    .hold-dot.divider { border-color: var(--divider); background: var(--divider-a25); }
     .hold-dot.foot   { width: 2.6%; border-color: var(--specific); background: var(--specific-a28); }
 
     /* Hold-shape overlay (problems only): real traced outlines + dim-the-rest.
@@ -1559,6 +1560,7 @@
     .hs.start  { stroke: var(--start); }
     .hs.int    { stroke: var(--int); }
     .hs.finish { stroke: var(--finish); }
+    .hs.divider { stroke: var(--divider); }  /* the duel's centre line (wall.js) */
     .hs.foot   { stroke: var(--specific); }   /* Specific feet */
 
     /* Create/edit (problem and circuit) has no dim to supply contrast, so an
@@ -1992,6 +1994,30 @@
       font-size: var(--text-xs);
       font-weight: 700;
     }
+
+    /* A Duel route's level (db/52), in the circuit's detail */
+    .duel-badge {
+      display: inline-flex; align-items: center;
+      background: var(--badge-pink-fill);
+      border: 1px solid var(--badge-pink-line);
+      color: var(--badge-pink-text);
+      border-radius: var(--radius-badge);
+      padding: 1px 7px;
+      font-size: var(--text-xs);
+      font-weight: 700;
+    }
+    /* Add to Duel: the level sheet (the super admin) */
+    .duel-level-text { margin: 0 0 14px; }
+    .duel-level-opts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+    .duel-level-opt {
+      display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+      padding: 14px 16px;
+      background: var(--surface2); border: 1px solid var(--border); border-radius: var(--btn-radius);
+      color: var(--text); font: inherit; text-align: left; cursor: pointer;
+    }
+    .duel-level-opt.on { background: var(--accent-a12); border-color: var(--accent); }
+    .duel-level-label { font-size: var(--text-lg); font-weight: 800; }
+    .duel-level-sub { min-width: 0; color: var(--text-muted); font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
     /* Move-order numbers inside a hold dot (the fallback when outlines can't be used) */
     .seq-num {
@@ -2542,6 +2568,71 @@
     .wall-circuits .wall-filters { grid-column: 1; }
     .wall-circuits .wall-list { grid-column: 1; grid-row: 2; padding-top: 12px; }
     .wall-circuits .wall-main { grid-column: 2; grid-row: 1 / 3; }
+    /* Duel (wall.js, contract §11): setup = the panel | the board preview (both halves, the divider) */
+    .wall-duel.active { grid-template-columns: var(--wall-duel-setup-w) minmax(0, 1fr); }
+    .wall-duel-setup {
+      display: flex; flex-direction: column; gap: 14px; min-height: 0;
+      padding: 16px 20px;
+      border-right: 1px solid var(--border);
+    }
+    .wall-duel-title { font-size: var(--text-5xl); font-weight: 800; line-height: 1.1; }
+    .wall-duel-levels { display: flex; flex-direction: column; gap: 8px; }
+    .wall-duel-level {
+      min-height: var(--wall-duel-level-h); min-width: 0;
+      display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px;
+      padding: 0 18px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--btn-radius);
+      color: var(--text); font: inherit; text-align: left;
+      cursor: pointer; touch-action: manipulation;
+    }
+    .wall-duel-level:active { transform: scale(0.99); }
+    .wall-duel-level.on { background: var(--accent-a12); border-color: var(--accent); }
+    .wall-duel-level:disabled { opacity: 0.4; cursor: default; }
+    .wall-duel-level-name { font-size: var(--text-3xl); font-weight: 800; }
+    .wall-duel-level.on .wall-duel-level-name { color: var(--accent-hover); }
+    .wall-duel-level-sub { max-width: 100%; color: var(--text-muted); font-size: var(--text-lg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .wall-duel-pace { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .wall-duel-label { font-size: var(--text-xl); font-weight: 700; }
+    .wall-duel-stepper { display: flex; align-items: center; gap: 10px; }
+    .wall-duel-step { width: var(--wall-tap); padding: 0; font-size: var(--text-5xl); }
+    .wall-duel-pace-val { min-width: 84px; text-align: center; font-size: var(--text-5xl); font-weight: 800; font-variant-numeric: tabular-nums; }
+    .wall-duel-how { color: var(--text-muted); font-size: var(--text-base); line-height: 1.45; }
+    .wall-duel-start { margin-top: auto; min-height: var(--wall-duel-start-h); font-size: var(--text-5xl); }
+    .wall-duel-status { min-height: 2.6em; color: var(--text-muted); font-size: var(--text-md); line-height: 1.3; text-align: center; }
+    .wall-duel .wall-stage { padding: 14px 18px 16px; }
+    /* The countdown, the run and the result, over the whole screen */
+    .wall-duel-run { position: fixed; inset: 0; z-index: 240; display: flex; background: var(--bg); animation: fade 0.18s ease; }
+    .wall-duel-run[hidden],
+    .wall-duel-count[hidden],
+    .wall-duel-play[hidden],
+    .wall-duel-result[hidden] { display: none; }
+    .wall-duel-count {
+      flex: 1; display: flex; align-items: center; justify-content: center;
+      font-size: var(--wall-duel-count); font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums;
+    }
+    .wall-duel-count.go { color: var(--start-text); }
+    .wall-duel-play { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) var(--wall-duel-mid-w) minmax(0, 1fr); gap: 20px; padding: 24px; }
+    .wall-duel-out {
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+      background: var(--surface); border: var(--wall-duel-out-line) solid var(--finish-a55); border-radius: var(--radius-xl);
+      color: var(--text); font: inherit; font-size: var(--wall-duel-out-font); font-weight: 900; line-height: 1.05;
+      cursor: pointer; touch-action: none;
+    }
+    .wall-duel-out:active { background: var(--finish-a30); }
+    .wall-duel-out.off { background: var(--finish); border-color: var(--finish); color: var(--on-accent); }
+    .wall-duel-mid { min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+    .wall-duel-meta { color: var(--text-muted); font-size: var(--text-2xl); font-weight: 700; }
+    .wall-duel-moves { font-size: var(--wall-duel-moves); font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
+    .wall-duel-moves-label { color: var(--text-muted); font-size: var(--text-3xl); font-weight: 700; }
+    .wall-duel-wait { min-height: 2.8em; margin-top: 14px; color: var(--finish-text); font-size: var(--text-lg); font-weight: 700; line-height: 1.4; }
+    .wall-duel-stop { margin-top: 8px; }
+    .wall-duel-result { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
+    .wall-duel-winner { font-size: var(--wall-duel-winner); font-weight: 900; line-height: 1; color: var(--start-text); }
+    .wall-duel-winner.draw { color: var(--feet); }
+    .wall-duel-result-sub { color: var(--text-soft); font-size: var(--text-4xl); font-weight: 700; }
+    .wall-duel-result-actions { width: var(--wall-duel-actions-w); margin-top: 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .wall-duel-result-actions .wall-btn { min-height: var(--wall-duel-start-h); font-size: var(--text-4xl); }
+
     /* The Cast sheet over the wall, sized for a finger a step back from the screen */
     body.wall .cast-sheet .cc-seg-btn { padding: 14px 24px; font-size: var(--text-xl); }
     body.wall .cast-sheet .cc-option-label { font-size: var(--text-lg); }

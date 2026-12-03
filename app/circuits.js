@@ -307,6 +307,7 @@
             <span class="meta-setter">by ${escHtml(setterName(c))}</span>
             <span class="circuit-len">${n} move${n === 1 ? '' : 's'}</span>
             ${c.loops ? '<span class="loop-badge">↻ Loop</span>' : ''}
+            ${duelLevelName(c.duel_level) ? `<span class="duel-badge">Duel: ${escHtml(duelLevelName(c.duel_level))}</span>` : ''}
           </div>
         </div>
 
@@ -334,6 +335,74 @@
       askOthersUsed('c', c.id, () => { if (currentCircuit === c) updateCircuitMenu(); });
     }
     document.getElementById('circuit-menu-edit').hidden = !canChangeCircuit(c);
+    // The Duel (db/52): the super admin alone puts a circuit in it, at a level, or takes it out.
+    document.getElementById('circuit-menu-duel').hidden = !(c && isSuperAdmin());
+    document.getElementById('circuit-menu-duel-off').hidden = !(c && isSuperAdmin() && c.duel_level);
+  }
+
+  // ── The Duel's routes (db/52; the wall's Duel page, wall.js; contract §11) ──────
+  // A duel route is an ordinary circuit the super admin puts in the Duel at one level
+  // (one circuit a level): it must loop and use only left-side hand holds (the right
+  // half is the same route mirrored, the centre line is the divider). The server
+  // checks both (admin_set_duel_level and its trigger) and names an offending hold.
+  const DUEL_LEVELS = [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']];
+  const duelLevelName = lv => (DUEL_LEVELS.find(x => x[0] === lv) || [])[1] || '';
+  const duelCircuitFor = lv => allCircuits.find(c => c.duel_level === lv) || null;
+  let duelSheetCircuit = null;
+  let duelBusy = false;
+
+  // A refusal from admin_set_duel_level (or a duel circuit's Edit) in plain words.
+  function duelErrorText(error) {
+    const m = (error && error.message) || '';
+    if (m.startsWith('duel_side: ')) return `It can’t be a duel route: ${m.slice(11)}. A duel route uses only left-half holds.`;
+    if (m === 'duel_loops') return 'A duel route has to loop: switch Loop on in Edit first.';
+    if (m === 'not_super_admin' || (error && error.code === '42501')) return 'Only the super admin can change the Duel routes.';
+    if (m === 'not_found') return 'That circuit has gone.';
+    return null;
+  }
+
+  function openDuelSheet() {
+    const c = currentCircuit;
+    if (!c || !isSuperAdmin()) return;
+    duelSheetCircuit = c;
+    document.getElementById('duel-level-name').textContent = circuitName(c);
+    document.getElementById('duel-level-error').textContent = '';
+    document.getElementById('duel-level-opts').innerHTML = DUEL_LEVELS.map(([lv, label]) => {
+      const now = duelCircuitFor(lv);
+      const sub = !now ? 'No route yet' : now === c ? 'This circuit' : `Replaces ${circuitName(now)}`;
+      return `<button class="duel-level-opt${now === c ? ' on' : ''}" type="button" data-level="${lv}">
+        <span class="duel-level-label">${label}</span><span class="duel-level-sub">${escHtml(sub)}</span></button>`;
+    }).join('');
+    document.getElementById('duel-level-modal').classList.add('show');
+  }
+  function closeDuelSheet() {
+    duelSheetCircuit = null;
+    document.getElementById('duel-level-modal').classList.remove('show');
+  }
+
+  // level: 'easy' | 'medium' | 'hard', or null (Remove from Duel).
+  async function setDuelLevel(level, c = duelSheetCircuit || currentCircuit) {
+    if (!c || !isSuperAdmin() || duelBusy) return;
+    if (level && c.duel_level === level) { closeDuelSheet(); return; }
+    duelBusy = true;
+    const { data, error } = await sb.rpc('admin_set_duel_level', { p_circuit_id: c.id, p_level: level });
+    duelBusy = false;
+    if (error) {
+      console.warn('duel level failed', error);
+      const msg = duelErrorText(error) || 'Couldn’t change the Duel — try again.';
+      if (level && document.getElementById('duel-level-modal').classList.contains('show')) {
+        document.getElementById('duel-level-error').textContent = msg;
+      } else showToast(msg, 'error');
+      return;
+    }
+    allCircuits.forEach(x => { if (level && x.duel_level === level) x.duel_level = null; });
+    c.duel_level = level;                 // the same object lives in allCircuits
+    saveList('circuits', allCircuits);
+    closeDuelSheet();
+    renderCircuits();
+    if (currentView === 'circuit-detail' && currentCircuit === c) renderCircuitDetail(c.id);
+    showToast(level ? `${circuitName(c)} is the ${duelLevelName(level)} duel${data ? ` (was ${data})` : ''}`
+      : `${circuitName(c)} is out of the Duel`, 'success');
   }
 
   function openCircuitEdit() {
@@ -1068,11 +1137,13 @@
       btn.disabled = false; btn.classList.remove('casting');
       if (error) {
         console.warn('circuit save failed', error);
-        errEl.textContent = error.code === '42501' ? 'You don’t have permission to change that.' : dbErrorText(error, 'circuit');
+        errEl.textContent = duelErrorText(error) || (error.code === '42501' ? 'You don’t have permission to change that.' : dbErrorText(error, 'circuit'));
         return;
       }
       if (!data || !data.length) {
-        if (isAdmin()) {
+        if (editing.duel_level && !isSuperAdmin()) {
+          errEl.textContent = 'Couldn’t save: it’s a Duel route, so only the super admin can edit it.';
+        } else if (isAdmin()) {
           errEl.textContent = 'Couldn’t save: you’re no longer an admin, or the circuit has been deleted.';
           recheckAdmin();
         } else {

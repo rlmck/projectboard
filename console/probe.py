@@ -62,6 +62,13 @@ CAST_LINE = re.compile(r"^(\S+) \S+ \S+: cast (?:received: )?(['\"])(.*)\2( mirr
 # (pi/listener/circuit.py ended_line: endless or "N laps" since 5 Nov 2026, loop or once before), and "circuit 'Name' ignored: night mode [wall, guest]".
 CIRCUIT_LINE = re.compile(r"^(\S+) \S+ \S+: circuit ended: (['\"])(.*)\2 ([a-z][a-z ]*?) after (\d+) moves "
                           r"\((\d+) s\), ([\d.]+) s a move, (loop|once|endless|\d+ laps?), run (\S+)(?: \[(\w+), (\w+)\])?$")
+# A duel (contract 11, pi/listener/duel.py ended_line): "duel ended: 'Name' left off after 47 moves
+# (141 s), 3 s a move, run 9f2c… [wall, guest]" (how: left off, right off, both off, stopped, night,
+# time limit), and "duel 'Name' ignored: night mode [wall, guest]". Listed with the circuits, the
+# name as "Duel: Name".
+DUEL_LINE = re.compile(r"^(\S+) \S+ \S+: duel ended: (['\"])(.*)\2 ([a-z][a-z ]*?) after (\d+) moves "
+                       r"\((\d+) s\), ([\d.]+) s a move, run (\S+)(?: \[(\w+), (\w+)\])?$")
+DUEL_NIGHT = re.compile(r"^(\S+) \S+ \S+: duel (['\"])(.*)\2 ignored: night mode(?: \[(\w+), (\w+)\])?$")
 CIRCUIT_NIGHT = re.compile(r"^(\S+) \S+ \S+: circuit (['\"])(.*)\2 ignored: night mode(?: \[(\w+), (\w+)\])?$")
 # A circuit's static view (show_circuit, contract 8.7: every hold lit at once, from the wall's
 # Circuits page): "circuit view received: 'Name' [wall, guest]" and
@@ -124,7 +131,7 @@ def busy(window=QUIET_S):
     times = [t for t in (s.get('last_cast_at'), s.get('last_preview_at'), touch) if t]
     last_use = max(times) if times else None
     messages = used_since(window)
-    running = s.get('leds') in ('circuit', 'preview')     # a circuit run, or someone setting with live LEDs
+    running = s.get('leds') in ('circuit', 'preview', 'duel')     # a circuit run, a duel, or someone setting with live LEDs
     recent = bool(messages) or running or bool(last_use and now - last_use < window)
     mode, reason = board_mode()
     ledmap = sh('systemctl', 'is-active', 'pb-ledmap')
@@ -270,7 +277,7 @@ def everything():
     }
 
 
-ACTIVITY_GREP = r'cast received|ignored: night mode|circuit ended|circuit view received'
+ACTIVITY_GREP = r'cast received|ignored: night mode|circuit ended|circuit view received|duel ended'
 
 
 def parse_activity(out):
@@ -296,6 +303,16 @@ def parse_activity(out):
         m = CIRCUIT_NIGHT.match(line)
         if m:
             circuits.append([m.group(1), m.group(3), 'night mode', None, None, None, None, None, m.group(4), m.group(5)])
+            continue
+        m = DUEL_LINE.match(line)
+        if m:
+            circuits.append([m.group(1), 'Duel: ' + m.group(3), m.group(4), int(m.group(5)), int(m.group(6)),
+                             float(m.group(7)), True, None if m.group(8) == '-' else m.group(8), m.group(9), m.group(10)])
+            continue
+        m = DUEL_NIGHT.match(line)
+        if m:
+            circuits.append([m.group(1), 'Duel: ' + m.group(3), 'night mode', None, None, None, None, None,
+                             m.group(4), m.group(5)])
     return casts, circuits, views
 
 

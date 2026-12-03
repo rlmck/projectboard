@@ -23,9 +23,17 @@ Five states (night always wins):
          from IDLE_AFTER_S after the last cast, and at start and at the end
          of the night; it fades in over 1.5 s. With IDLE_ANIMATION=off the
          strip is just cleared;
-- night: a 3 s fade to black, then the strip cleared.
+- night: a 3 s fade to black, then the strip cleared;
+- duel:  a duel (duel.py, contract 11): both halves of the board run the same
+         circuit mirrored, in lockstep, with the centre line lit white. While it
+         runs nothing else takes the board: a problem cast, a circuit, a circuit's
+         view, a preview, a stop with no run token and SIGUSR1's idle are all
+         ignored (logged). Only its own duel_out (the result, then idle), its own
+         stop (a stop naming its run), night or DUEL_MAX_S end it. Once its result
+         is showing, a problem cast or another duel (a rematch) may cut in.
 
-The event loop never waits on it: cast(), circuit(), stop_circuit(), preview(), preview_end(),
+The event loop never waits on it: cast(), circuit(), stop_circuit(), duel(), duel_out(),
+preview(), preview_end(),
 set_night(), idle_now(),
 set_pattern() (pb-idle: a pattern, off, brightness), set_benchmarks() and
 stop() only post a command and
@@ -51,7 +59,7 @@ import board
 import patterns
 from patterns.common import blend, dim, smooth
 
-CAST, RUN, IDLE, NIGHT, PREVIEW = 'cast', 'circuit', 'idle', 'night', 'preview'
+CAST, RUN, IDLE, NIGHT, PREVIEW, DUEL = 'cast', 'circuit', 'idle', 'night', 'preview', 'duel'
 TAKEN_KEEP = 3600         # s a taken-over preview session is remembered (it needs `show` to come back)
 TAKEN_MAX = 50
 ENDED_KEEP = 120          # s an ended preview session is remembered (a message that overtook its `end`)
@@ -86,6 +94,13 @@ class Renderer:
         self.circ = None            # the circuit.Run animating (state RUN)
         self.run_t0 = None
         self.run_full = False       # the run's first frame clears the whole strip
+        self.duel_max = float(cfg.get('DUEL_MAX_S') or 1200)
+        self.dl = None              # the duel.Duel showing (state DUEL)
+        self.dl_t0 = None
+        # Set by the event loop when it posts (so a cast right behind a duel is ignored
+        # before the thread has taken it), cleared by the thread when the duel ends.
+        self.duel_token = None      # the duel going (its run token), result included
+        self.duel_result = False    # its duel_out has been posted: the result is showing
         self.pv_timeout = float(cfg.get('PREVIEW_TIMEOUT_S') or 60)
         self.pv = None              # the preview going: {'token', 'frame', 'last'} (shown, or waiting on a circuit)
         self.pv_taken = {}          # token -> when: sessions a cast or another preview took the board from
@@ -139,6 +154,23 @@ class Renderer:
     def stop_circuit(self, token=None):
         """End the running circuit: the one with this run token, or any with None."""
         self._post(('stop', token))
+
+    def duel(self, d):
+        """A duel.Duel: its countdown starts now. From now on duel_running() is true."""
+        self.duel_token, self.duel_result = d.token, False
+        self._post(('duel', d))
+
+    def duel_out(self, token, side):
+        """duel_out for the duel going: True if it was this duel's (and its first), else False."""
+        if token is None or token != self.duel_token or self.duel_result:
+            return False
+        self.duel_result = True
+        self._post(('duel_out', (token, side)))
+        return True
+
+    def duel_running(self):
+        """A duel is going and has no result yet: other casts are ignored."""
+        return self.duel_token is not None and not self.duel_result
 
     def preview(self, token, frame, show=False):
         """preview_holds: session `token` is setting these LEDs ({led: rgb}, already scaled).
@@ -260,6 +292,9 @@ class Renderer:
                 if self.state == NIGHT:
                     self.log('LEDs: cast not shown, night')
                     continue
+                if self._duel_holds('cast'):
+                    continue
+                self._end_duel_quietly()
                 self._end_circuit(now, 'replaced')
                 self._take_preview(now, 'a problem cast')
                 self.state, self.fade, self.cast_at, self.circ = CAST, None, now, None
@@ -268,11 +303,20 @@ class Renderer:
                 if self.state == NIGHT:
                     self.log('LEDs: circuit not shown, night')
                     continue
+                if self._duel_holds('circuit'):
+                    continue
+                self._end_duel_quietly()
                 self._end_circuit(now, 'replaced')
                 if self.state == PREVIEW and self.pv:
                     self.log('LEDs: preview %s waits for the circuit' % self.pv['token'])
                 self.state, self.fade, self.circ, self.run_t0, self.run_full = RUN, None, arg, now, True
                 self.next_frame = now
+            elif kind == 'duel':
+                self._start_duel(now, arg)
+            elif kind == 'duel_out':
+                self._duel_out(now, *arg)
+            elif kind == 'stop' and self.state == DUEL:
+                self._duel_stop(now, arg)
             elif kind == 'stop':
                 if self.state == RUN and (arg is None or arg == self.circ.token):
                     self._end_circuit(now, 'stopped')
@@ -286,6 +330,7 @@ class Renderer:
             elif kind == 'night':
                 if arg and self.state != NIGHT:
                     self._end_circuit(now, 'night')
+                    self._end_duel(now, 'night')
                     if self.pv:
                         self.log('LEDs: preview %s ended: night' % self.pv['token'])
                         self.pv = None
@@ -299,6 +344,8 @@ class Renderer:
                 elif not arg and self.state == NIGHT:
                     self.pv_night.clear()
                     self._go_idle(now, 'night over')
+            elif kind == 'idle' and self.state == DUEL:
+                self.log('LEDs: idle asked for, ignored: duel running')
             elif kind == 'idle' and self.state not in (NIGHT, IDLE):
                 self._end_circuit(now, 'sent to idle')
                 if self.pv:
@@ -323,6 +370,8 @@ class Renderer:
             return self._fade_out(now)
         if self.state == RUN:
             return self._run_frame(now)
+        if self.state == DUEL:
+            return self._duel_frame(now)
         if self.state == CAST:
             return min(MAX_SLEEP, self.cast_at + self.idle_after - now)
         if self.state == PREVIEW:
@@ -337,6 +386,8 @@ class Renderer:
         if token in self.pv_ended:
             self.log('LEDs: preview %s: a message after its end ignored' % token)
             return
+        if self.state == DUEL:
+            return                          # the listener logs it (once a session)
         if self.state == NIGHT:
             if token not in self.pv_night and len(self.pv_night) < NIGHT_MAX:
                 self.pv_night.add(token)
@@ -414,6 +465,89 @@ class Renderer:
         if done:
             self._end_circuit(now, 'finished')
             self._after_run(now, 'circuit %r finished' % self.circ.name)
+            return 0
+        out, _, _ = board.scale(leds, *self.cast_args)
+        self._write(out, self.run_full)
+        self.run_full = False
+        self.next_frame += self.dt
+        end = self.clock()
+        if self.next_frame <= end:
+            self.next_frame = end + self.dt
+        return self.next_frame - end
+
+    # -- the duel (duel.py, contract 11) ----------------------------------------
+
+    def _duel_holds(self, what):
+        """A cast or circuit arriving while a duel shows: ignored until the duel has its result."""
+        if self.state == DUEL and self.dl is not None and self.dl.out is None:
+            self.log('LEDs: %s not shown, duel running' % what)
+            return True
+        return False
+
+    def _end_duel_quietly(self):
+        """A duel whose result is showing is cut short by a cast (its ended line is already logged)."""
+        if self.state == DUEL and self.dl is not None:
+            self._clear_duel(self.dl)
+
+    def _clear_duel(self, d):
+        self.dl, self.dl_t0 = None, None
+        if self.duel_token == d.token:
+            self.duel_token, self.duel_result = None, False
+
+    def _start_duel(self, now, d):
+        if self.state == NIGHT:
+            self.log('LEDs: duel not shown, night')
+            self._clear_duel(d)
+            return
+        if self.state == DUEL and self.dl is not None and self.dl.out is None:
+            self.log('LEDs: duel %r not shown, duel running' % d.name)     # the listener refuses it first
+            return
+        self._end_circuit(now, 'replaced')
+        self._take_preview(now, 'a duel')
+        self.state, self.fade, self.circ = DUEL, None, None
+        self.dl, self.dl_t0, self.run_full, self.next_frame = d, now, True, now
+
+    def _end_duel(self, now, how):
+        """A duel ends with no result (stopped, night, the time limit): its line for PB Console."""
+        if self.state == DUEL and self.dl is not None:
+            if self.dl.out is None:
+                self.log(self.dl.ended_line(how, now - self.dl_t0))
+            self._clear_duel(self.dl)
+
+    def _duel_out(self, now, token, side):
+        d = self.dl
+        if self.state != DUEL or d is None or d.token != token:
+            self.log('LEDs: duel_out for run %s ignored: not the duel showing' % token)
+            if self.duel_token == token:
+                self.duel_token, self.duel_result = None, False
+            return
+        t = now - self.dl_t0
+        if d.end(side, t):
+            self.log(d.ended_line('%s off' % side, t))
+
+    def _duel_stop(self, now, token):
+        if token is None:
+            self.log('LEDs: stop with no run ignored: duel running')
+            return
+        if self.dl is None or token != self.dl.token:
+            self.log('LEDs: stop for another run ignored')
+            return
+        name = self.dl.name
+        self._end_duel(now, 'stopped')
+        self._go_idle(now, 'duel %r stopped' % name)
+
+    def _duel_frame(self, now):
+        if now < self.next_frame:
+            return self.next_frame - now
+        d, t = self.dl, now - self.dl_t0
+        if d.out is None and t >= self.duel_max:
+            self._end_duel(now, 'time limit')
+            self._go_idle(now, 'duel %r ran %d s, the limit' % (d.name, self.duel_max))
+            return 0
+        leds, done = d.frame(t)
+        if done:
+            self._clear_duel(d)
+            self._go_idle(now, 'duel %r over' % d.name)
             return 0
         out, _, _ = board.scale(leds, *self.cast_args)
         self._write(out, self.run_full)

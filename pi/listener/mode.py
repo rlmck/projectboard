@@ -60,6 +60,8 @@ DEFAULTS = {
     'CIRCUIT_MAX_S': '1800',
     'CIRCUIT_MAP_LEVEL': '0.2',
     'CIRCUIT_FINISH_LEVEL': '0.6',
+    'DUEL_MAX_S': '1200',            # a duel nobody ends goes idle after this (contract 11)
+    'DUEL_DIVIDER_LEVEL': '0.5',     # the duel's white centre line, 0.1-1.0 (before BRIGHTNESS)
     # Opening hours (7 Nov 2026; replaced NIGHT_START/NIGHT_END). Already 30 min
     # either side of the gym's own hours.
     'HOURS_MON': '15:30-22:00',

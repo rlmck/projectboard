@@ -461,6 +461,14 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path></svg>
             Edit
           </button>
+          <button class="menu-item" id="circuit-menu-duel" role="menuitem" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="2" x2="12" y2="22"></line><path d="M9 6 4 12l5 6"></path><path d="M15 6l5 6-5 6"></path></svg>
+            Add to Duel
+          </button>
+          <button class="menu-item" id="circuit-menu-duel-off" role="menuitem" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="2" x2="12" y2="22"></line><line x1="5" y1="9" x2="19" y2="15"></line></svg>
+            Remove from Duel
+          </button>
           <button class="menu-item danger" id="circuit-menu-delete" role="menuitem" hidden>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
             Delete
@@ -583,6 +591,24 @@
       <div class="modal-actions">
         <button class="btn-block btn-ghost" id="cast-done-close" type="button">Close</button>
         <button class="btn-block btn-primary" id="cast-done-again" type="button">Go again</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Add to Duel (the super admin; db/52): a level for this circuit. A level already
+     taken moves to it. The wall's Duel page races the route on both halves. -->
+<div class="modal-overlay" id="duel-level-modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="duel-level-title">
+    <div class="modal-header">
+      <div class="modal-title" id="duel-level-title">Add to Duel</div>
+    </div>
+    <div class="name-body">
+      <p class="shell-sub duel-level-text">Race <b id="duel-level-name"></b> on both halves of the wall at once, on the wall screen’s Duel page. Pick its level:</p>
+      <div class="duel-level-opts" id="duel-level-opts" role="group" aria-label="Duel level"></div>
+      <div class="auth-error" id="duel-level-error"></div>
+      <div class="modal-actions">
+        <button class="btn-block btn-ghost" id="duel-level-cancel" type="button">Cancel</button>
       </div>
     </div>
   </div>
@@ -938,6 +964,7 @@
     <nav class="wall-tabs" aria-label="Wall screen">
       <button class="wall-tab active" type="button" data-page="problems">Problems</button>
       <button class="wall-tab" type="button" data-page="circuits">Circuits</button>
+      <button class="wall-tab" type="button" data-page="duel">Duel</button>
       <button class="wall-tab" type="button" data-page="ranks">Ranks</button>
       <button class="wall-tab wall-tab-create" id="wall-tab-create" type="button" data-page="create" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>Create</button>
@@ -1010,6 +1037,30 @@
     </div>
   </section>
 
+  <!-- Duel (contract §11, db/52): two climbers race on the two halves, the same route
+       mirrored, in lockstep. Setup: the level (one route each, set by the super admin
+       in the phone app), the pace, a preview of both halves and the divider, Start.
+       The countdown, run and result cover the screen (#wall-duel-run). -->
+  <section class="wall-page wall-duel" data-page="duel">
+    <div class="wall-duel-setup">
+      <span class="wall-kicker">Symmetry Board Duel</span>
+      <h1 class="wall-duel-title">Pick a level</h1>
+      <div class="wall-duel-levels" id="wall-duel-levels" role="radiogroup" aria-label="Level"></div>
+      <div class="wall-duel-pace">
+        <span class="wall-duel-label">Seconds between holds</span>
+        <div class="wall-duel-stepper">
+          <button class="wall-btn wall-duel-step" id="wall-duel-slower" type="button" data-d="-1" aria-label="Fewer seconds">−</button>
+          <output class="wall-duel-pace-val" id="wall-duel-pace" aria-live="polite"></output>
+          <button class="wall-btn wall-duel-step" id="wall-duel-faster" type="button" data-d="1" aria-label="More seconds">+</button>
+        </div>
+      </div>
+      <p class="wall-duel-how">One climber on each half. The route lights on both halves and moves on together, a hold at a time, round and round until someone comes off. Tap their side when they do.</p>
+      <button class="wall-btn wall-cast wall-duel-start" id="wall-duel-start" type="button" disabled>Start</button>
+      <p class="wall-duel-status" id="wall-duel-status" role="status" aria-live="polite"></p>
+    </div>
+    <div class="wall-stage" id="wall-dstage"></div>
+  </section>
+
   <!-- Create a problem (db/35): the board to tap holds on, and a panel with the
        name (typed on the on-screen keyboard), grade, feet rule and the steps.
        Saved as The Hangout through wall_create_problem() with the wall key. -->
@@ -1074,6 +1125,32 @@
       <button class="wall-btn wall-cast" id="wall-kb-done" type="button">Done</button>
     </div>
     <div class="wall-kb-keys" id="wall-kb-keys"></div>
+  </div>
+
+  <!-- The duel's countdown (5-4-3-2-1-GO, in step with the Pi's), the run (the move
+       counter, LEFT OFF and RIGHT OFF laid out like the wall's halves, Stop) and
+       the result (Rematch, New duel). Over everything but the keyboard and sheets. -->
+  <div class="wall-duel-run" id="wall-duel-run" hidden>
+    <div class="wall-duel-count" id="wall-duel-count" hidden></div>
+    <div class="wall-duel-play" id="wall-duel-play" hidden>
+      <button class="wall-duel-out" id="wall-duel-left" type="button" data-side="left"><span>LEFT</span><span>OFF</span></button>
+      <div class="wall-duel-mid">
+        <div class="wall-duel-meta" id="wall-duel-meta"></div>
+        <div class="wall-duel-moves" id="wall-duel-moves">0</div>
+        <div class="wall-duel-moves-label">moves</div>
+        <p class="wall-duel-wait" id="wall-duel-wait"></p>
+        <button class="wall-btn wall-duel-stop" id="wall-duel-stop" type="button">Stop</button>
+      </div>
+      <button class="wall-duel-out" id="wall-duel-right" type="button" data-side="right"><span>RIGHT</span><span>OFF</span></button>
+    </div>
+    <div class="wall-duel-result" id="wall-duel-result" hidden>
+      <h1 class="wall-duel-winner" id="wall-duel-winner"></h1>
+      <p class="wall-duel-result-sub" id="wall-duel-result-sub"></p>
+      <div class="wall-duel-result-actions">
+        <button class="wall-btn wall-cast" id="wall-duel-rematch" type="button">Rematch</button>
+        <button class="wall-btn" id="wall-duel-new" type="button">New duel</button>
+      </div>
+    </div>
   </div>
 
   <!-- Leaving Create with holds set, and 5 minutes untouched: discard it? -->

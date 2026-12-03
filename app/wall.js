@@ -33,6 +33,9 @@
 //     wall_create_problem() with the wall key, as The Hangout; then the new
 //     problem is chosen on Problems and lit on the board. No idle slides while it's
 //     open; 5 minutes untouched asks, then discards it.
+//   - Duel (3 Dec 2026, contract §11): two climbers race on the two halves, the same
+//     route mirrored, in lockstep: a level, the pace, Start; the countdown, the move
+//     counter with LEFT OFF / RIGHT OFF, the result. Never idle while it's up.
 //   - Ranks, read-only: Points and each challenge's board side by side.
 //   - Get the app: the /scan QR, in place of Profile. No sign-in anywhere.
 // After WALL_IDLE_MS without a touch it goes back to the list (the filters, the
@@ -83,7 +86,7 @@
   const WALL_RESUME_KEY = 'pb-wall-resume';     // sessionStorage: where the wall was when an update reloaded it
   const WALL_RESUME_MAX_MS = 10 * 60 * 1000;    // ...used only by the load straight after
 
-  let wallPage = 'problems';     // 'problems' | 'circuits' | 'ranks' | 'app'
+  let wallPage = 'problems';     // 'problems' | 'circuits' | 'duel' | 'ranks' | 'create' | 'app'
   let wallCircId = null;         // the chosen circuit's id
   let wallSelId = null;          // the chosen problem's id (looked up afresh, the list reloads)
   let wallMirror = false;        // the chosen problem is shown (and cast) mirrored
@@ -408,6 +411,7 @@
     }
     if (wallCircId !== null && circuitsLoaded && !wallCircSelected()) wallCircSelect(null);   // deleted since
     else { wallRenderCircSel(); wallRenderCircStage(); }
+    wallDuelRender();                    // the Duel's levels are circuits too
   }
 
   function wallRenderCircSel() {
@@ -488,6 +492,282 @@
     const c = wallCircSelected();
     if (!c || wallOffline()) return;
     openCircuitCast(c);
+  }
+
+  // ── Duel (contract §11, db/52; 3 Dec 2026) ───────────────────────────────────
+  // Two climbers race at once, one on each half of the wall, on the same route
+  // mirrored, in lockstep, until someone comes off. A host taps the faller's side;
+  // the other climber wins. A knockout run by the host: no names, no scores, nothing
+  // saved. The routes are circuits the super admin put in the Duel (one a level,
+  // duelCircuitFor in circuits.js); the Pi runs both halves on one clock (duel.py).
+  //   Setup: Easy / Medium / Hard (greyed with "No route yet"), the seconds between
+  //   holds (1-10 in 0.5 s steps, 3 by default, kept for the session), a preview
+  //   of both halves with the white divider, Start.
+  //   Countdown: 5-4-3-2-1-GO over the whole screen, in step with the Pi's.
+  //   Run: the move counter, LEFT OFF and RIGHT OFF where the halves are, Stop.
+  //   Both sides tapped within one beat is a draw ("Draw: go again"), so a single
+  //   tap is ruled at the end of its beat (or the countdown's 5 s).
+  //   Result: who won and the move count, Rematch (straight to the countdown) or
+  //   New duel.
+  // Nothing takes the screen from a duel: the idle slides, the 20-minute idle and
+  // an app update wait while the Duel page is up (wallTick, wallUpdateOk).
+  const DUEL_PACE_MIN = 1, DUEL_PACE_MAX = 10, DUEL_PACE_STEP = 0.5;   // the Pi takes 1-10 s (as cast_circuit)
+  const DUEL_PACE_KEY = 'pb-duel-pace';  // sessionStorage: the pace, for the session
+  const DUEL_COUNTDOWN = 5;              // as the Pi's circuit.COUNTDOWN
+  const DUEL_GO_S = 0.8;                 // GO stays up this long after the countdown
+  const DUEL_MAX_S = 1200;               // as the Pi's DUEL_MAX_S: the screen ends a duel there too
+  let duelLevel = null;                  // the level picked on the setup page
+  let duelPace = (() => {
+    const v = +ssGet(DUEL_PACE_KEY);
+    return v >= DUEL_PACE_MIN && v <= DUEL_PACE_MAX && v * 2 === Math.round(v * 2) ? v : 3;
+  })();
+  // The duel on screen: { c, level, interval, token, t0, beeped, pending: {side, beat, moves},
+  // out: {side, moves} | null, over: bool }
+  let duelRun = null;
+  let duelTicker = 0;
+  let duelStarting = false;
+
+  const duelGoing = () => !!duelRun;                 // the countdown, run or result is up
+
+  // The centre line: the hand holds that are their own mirror partner (the divider).
+  function duelCentreHolds() {
+    if (!HOLD_MAP || !MIRROR_MAP) return [];
+    return Object.keys(HOLD_MAP).filter(h => isHandHold(h) && MIRROR_MAP[h] === h);
+  }
+
+  // The preview: the route on the left as stored, its mirror on the right (the Pi's
+  // look: starts green, the rest blue; a looping run has no red finish), the divider white.
+  function duelLayerHtml(c) {
+    if (!HOLD_MAP) return '';
+    const seq = circuitSeq(c);
+    const s = Math.max(1, Math.min(c.start_count || 1, 2, seq.length));
+    const roles = {};
+    seq.forEach((h, i) => {
+      const role = i < s ? 'start' : 'int';
+      [h, mirrorHold(h)].forEach(x => { if (roles[x] !== 'start') roles[x] = role; });
+    });
+    duelCentreHolds().forEach(h => { if (!roles[h]) roles[h] = 'divider'; });
+    const shapes = holdShapeLayerHtml(roles, { dim: true });
+    if (shapes != null) return shapes;
+    return Object.keys(roles).map(h => {
+      const pos = HOLD_MAP[h];
+      return pos ? `<div class="hold-dot ${roles[h]}" style="left:${pos.x}%;top:${pos.y}%"></div>` : '';
+    }).join('');
+  }
+
+  function wallDuelRender() {
+    if (!WALL) return;
+    if (duelLevel && !duelCircuitFor(duelLevel)) duelLevel = null;
+    if (!duelLevel) { const first = DUEL_LEVELS.find(([lv]) => duelCircuitFor(lv)); duelLevel = first ? first[0] : null; }
+    wallSetHtml(wallEl('wall-duel-levels'), DUEL_LEVELS.map(([lv, label]) => {
+      const c = duelCircuitFor(lv);
+      const on = lv === duelLevel;
+      return `<button class="wall-duel-level${on ? ' on' : ''}" type="button" role="radio" data-level="${lv}"
+        aria-checked="${on ? 'true' : 'false'}"${c ? '' : ' disabled'}>
+        <span class="wall-duel-level-name">${label}</span>
+        <span class="wall-duel-level-sub">${c ? `${escHtml(circuitName(c))} · ${escHtml(c.grade || '—')}` : 'No route yet'}</span>
+      </button>`;
+    }).join(''));
+    wallEl('wall-duel-pace').textContent = `${duelPace} s`;
+    wallEl('wall-duel-slower').disabled = duelPace <= DUEL_PACE_MIN;
+    wallEl('wall-duel-faster').disabled = duelPace >= DUEL_PACE_MAX;
+    const c = duelLevel && duelCircuitFor(duelLevel);
+    wallEl('wall-duel-start').disabled = !c || wallOffline() || duelStarting;
+    const st = wallEl('wall-duel-status');
+    if (!st.dataset.err) st.textContent = !circuitsLoaded ? 'Loading the routes…'
+      : !c ? 'No duel routes yet: the super admin adds one from a circuit’s ⋮ menu in the app.'
+      : wallOffline() ? 'Offline: the duel starts once the connection is back.' : '';
+    wallDuelRenderStage();
+  }
+
+  function wallDuelRenderStage() {
+    if (!WALL) return;
+    const c = duelLevel && duelCircuitFor(duelLevel);
+    wallStageShow('wall-dstage', `<div class="hold-layer">${c ? duelLayerHtml(c) : wallDimOnlyHtml()}</div>`,
+      c ? '' : 'No route for this level yet');
+  }
+
+  function wallDuelPick(lv) {
+    if (!duelCircuitFor(lv)) return;
+    duelLevel = lv;
+    wallEl('wall-duel-status').dataset.err = '';
+    wallDuelRender();
+  }
+
+  function wallDuelStep(d) {
+    duelPace = Math.max(DUEL_PACE_MIN, Math.min(DUEL_PACE_MAX, duelPace + d * DUEL_PACE_STEP));
+    ssSet(DUEL_PACE_KEY, String(duelPace));
+    wallDuelRender();
+  }
+
+  function wallDuelError(msg) {
+    const st = wallEl('wall-duel-status');
+    st.dataset.err = msg ? '1' : '';
+    st.textContent = msg;
+  }
+
+  // Start (and Rematch: the same route and pace). The geofence as every wall cast,
+  // then cast_duel; the screen's clock starts when Realtime took it (+ the Pi's read).
+  async function wallDuelStart(same = null) {
+    const level = same ? same.level : duelLevel;
+    const c = same ? duelCircuitFor(level) || same.c : duelLevel && duelCircuitFor(duelLevel);
+    const interval = same ? same.interval : duelPace;
+    if (!c || duelStarting || wallOffline() || (duelRun && !duelRun.out && !duelRun.over)) return;
+    duelStarting = true;
+    chEnsureAudio();                      // a tap: sound is allowed from here on
+    wallDuelError('');
+    wallEl('wall-duel-status').textContent = 'Starting…';
+    wallEl('wall-duel-start').disabled = true;
+    wallEl('wall-duel-rematch').disabled = true;
+    const failed = msg => {
+      duelStarting = false;
+      wallEl('wall-duel-rematch').disabled = false;
+      if (same) wallDuelClose();          // back to the setup page to say why
+      wallDuelError(msg);
+      wallDuelRender();
+    };
+    const fence = await ensureCastLocation();
+    if (!fence.ok) { failed('Casting only works at the gym.'); return; }
+    const token = castRunToken();
+    let ok = false;
+    try {
+      ok = await boardSend('cast_duel', { circuit_name: circuitName(c), interval, run: token,
+                                         source: 'wall', signed_in: false }, { timeout: 10000, slot: 'board' });
+    } catch (err) { console.error(err); }
+    if (!ok) { failed('Didn’t reach the board: check the connection and try again.'); return; }
+    duelStarting = false;
+    duelRun = { c, level, interval, token, t0: Date.now() + CAST_LAG_MS, beeped: -1,
+                pending: null, out: null, over: false };
+    wallEl('wall-duel-status').textContent = '';
+    wallEl('wall-duel-rematch').disabled = false;
+    wallEl('wall-duel-run').hidden = false;
+    ['left', 'right'].forEach(s => wallEl('wall-duel-' + s).classList.remove('off'));
+    wallEl('wall-duel-meta').textContent = `${duelLevelName(level)} · ${interval} s a move`;
+    wakeHold('duel');
+    clearInterval(duelTicker);
+    duelTicker = setInterval(wallDuelTick, 100);
+    wallDuelTick();
+  }
+
+  // Where the duel is: t s since the Pi's countdown began, the beat (-1 = the countdown),
+  // the moves made (one a beat, as duel.Duel.moves_at).
+  function duelNow(r) {
+    const t = (Date.now() - r.t0) / 1000;
+    if (t < DUEL_COUNTDOWN) return { t, beat: -1, moves: 0 };
+    const b = Math.floor((t - DUEL_COUNTDOWN) / r.interval);
+    return { t, beat: b, moves: b };
+  }
+
+  function wallDuelShow(pane) {
+    ['count', 'play', 'result'].forEach(p => { wallEl('wall-duel-' + p).hidden = p !== pane; });
+  }
+
+  function wallDuelTick() {
+    const r = duelRun;
+    if (!r || r.out || r.over) { clearInterval(duelTicker); duelTicker = 0; return; }
+    const now = duelNow(r);
+    if (r.pending && now.beat !== r.pending.beat) { wallDuelEnd(r.pending.side, r.pending.moves); return; }
+    if (now.t >= DUEL_MAX_S) { wallDuelTimeUp(now.moves); return; }
+    if (now.t < DUEL_COUNTDOWN + DUEL_GO_S) {
+      const count = wallEl('wall-duel-count');
+      wallDuelShow(now.t < DUEL_COUNTDOWN || !r.pending ? 'count' : 'play');
+      const sec = Math.floor(Math.max(0, now.t));
+      if (now.t < DUEL_COUNTDOWN) {
+        if (sec !== r.beeped && now.t >= 0) { r.beeped = sec; chBeep(880, 120); }      // 5, 4, 3, 2, 1
+        count.textContent = String(Math.min(DUEL_COUNTDOWN, Math.max(1, Math.ceil(DUEL_COUNTDOWN - now.t))));
+        count.classList.remove('go');
+      } else {
+        if (r.beeped < DUEL_COUNTDOWN) { r.beeped = DUEL_COUNTDOWN; chBeep(1320, 380, 0.4); }
+        count.textContent = 'GO';
+        count.classList.add('go');
+      }
+      if (now.t < DUEL_COUNTDOWN || !r.pending) return;
+    }
+    wallDuelShow('play');
+    wallEl('wall-duel-moves').textContent = String(now.moves);
+  }
+
+  // A tap on LEFT OFF or RIGHT OFF: that climber came off. The other side tapped in the
+  // same beat is a draw; otherwise it's ruled when the beat ends (wallDuelTick).
+  function wallDuelOff(side) {
+    const r = duelRun;
+    if (!r || r.out || r.over) return;
+    const now = duelNow(r);
+    if (r.pending) {
+      if (r.pending.side !== side && r.pending.beat === now.beat) {
+        wallEl('wall-duel-' + side).classList.add('off');
+        wallDuelEnd('both', r.pending.moves);
+      }
+      return;
+    }
+    r.pending = { side, beat: now.beat, moves: now.moves };
+    wallEl('wall-duel-' + side).classList.add('off');
+    chBeep(440, 200);
+    wallEl('wall-duel-wait').textContent = `${side === 'left' ? 'Left' : 'Right'} off: a draw if ${side === 'left' ? 'right' : 'left'} comes off this move too`;
+    wallDuelShow('play');
+  }
+
+  // The result: duel_out to the Pi (the loser's half blinks red, the winner's green; a
+  // draw: both amber), and the result screen.
+  function wallDuelEnd(side, moves) {
+    const r = duelRun;
+    if (!r || r.out || r.over) return;
+    r.out = { side, moves };
+    clearInterval(duelTicker); duelTicker = 0;
+    wallEl('wall-duel-wait').textContent = '';
+    boardSend('duel_out', { run: r.token, side, source: 'wall', signed_in: false }, { timeout: 10000 })
+      .then(ok => { if (!ok) throw new Error('not sent'); })
+      .catch(err => {                       // the duel would run on: stop it instead
+        console.error(err);
+        boardSend('stop', { run: r.token, source: 'wall', signed_in: false }, { timeout: 10000 }).catch(() => {});
+      });
+    const won = side === 'both' ? null : side === 'left' ? 'RIGHT' : 'LEFT';
+    wallEl('wall-duel-winner').textContent = won ? `${won} WINS` : 'Draw: go again';
+    wallEl('wall-duel-winner').className = 'wall-duel-winner' + (won ? '' : ' draw');
+    wallEl('wall-duel-result-sub').textContent = `${moves} move${moves === 1 ? '' : 's'} · ${duelLevelName(r.level)} · ${r.interval} s a move`;
+    if (won) { chBeep(660, 160); setTimeout(() => chBeep(880, 160), 170); setTimeout(() => chBeep(1320, 420, 0.4), 340); }
+    else { chBeep(520, 300); setTimeout(() => chBeep(520, 300), 350); }
+    wallDuelShow('result');
+    wakeDrop('duel');
+  }
+
+  // The screen's own limit (the Pi ends the duel at its DUEL_MAX_S too).
+  function wallDuelTimeUp(moves) {
+    const r = duelRun;
+    if (!r) return;
+    r.over = true;
+    clearInterval(duelTicker); duelTicker = 0;
+    boardSend('stop', { run: r.token, source: 'wall', signed_in: false }, { timeout: 10000 }).catch(() => {});
+    wallEl('wall-duel-winner').textContent = 'Time’s up';
+    wallEl('wall-duel-winner').className = 'wall-duel-winner draw';
+    wallEl('wall-duel-result-sub').textContent = `${moves} moves and nobody came off`;
+    wallDuelShow('result');
+    wakeDrop('duel');
+  }
+
+  // Stop: the duel ends on the board (its own stop) and the screen goes back to setup.
+  function wallDuelStop() {
+    const r = duelRun;
+    if (!r) return;
+    if (!r.out && !r.over) boardSend('stop', { run: r.token, source: 'wall', signed_in: false }, { timeout: 10000 })
+      .catch(err => { console.error(err); showToast('Stop didn’t reach the board: tap Stop again', 'error'); });
+    r.over = true;
+    wallDuelClose();
+  }
+
+  function wallDuelClose() {
+    clearInterval(duelTicker); duelTicker = 0;
+    duelRun = null;
+    wakeDrop('duel');
+    wallEl('wall-duel-run').hidden = true;
+    wallEl('wall-duel-wait').textContent = '';
+    wallDuelRender();
+  }
+
+  function wallDuelRematch() {
+    const r = duelRun;
+    if (!r || (!r.out && !r.over)) return;
+    wallDuelStart({ c: r.c, level: r.level, interval: r.interval });
   }
 
   // ── Picking holds (the hold filter, problems.js HOLDS) ────────────────────────
@@ -859,6 +1139,7 @@
   function wallRenderNet() {
     wallRenderSel();
     wallCreateNet();
+    wallDuelRender();
   }
 
   function wallRenderOffline() {
@@ -953,6 +1234,7 @@
     document.querySelectorAll('.wall-page').forEach(s => s.classList.toggle('active', s.dataset.page === page));
     if (page === 'ranks') wallLoadRanks();
     if (page === 'circuits') wallRenderCircuits();
+    if (page === 'duel') { wallDuelError(''); wallDuelRender(); }
     if (page === 'create' && !wallCreateOn) wallCreateOpen();
   }
 
@@ -1078,7 +1360,8 @@
   function wallTick() {
     const now = Date.now();
     // Not while a circuit runs: the climber is on the wall, not touching the screen.
-    if (circuitRunGoing()) wallLastTouch = now;
+    // Nor on the Duel page (setup, countdown, run, result): the host stands back from it.
+    if (circuitRunGoing() || wallPage === 'duel' || duelGoing()) wallLastTouch = now;
     if (wallCreateOn) {
       // No slides while someone's setting: 5 minutes untouched asks, then discards.
       // A "Discard this problem?" sheet left unanswered turns into that ask too
@@ -1141,6 +1424,7 @@
     }
     wallRenderStage();
     wallRenderCircStage();
+    wallDuelRenderStage();
     if (wallIdleOn && wallSlides()[wallSlide] === 'bench') wallRenderIdle();
   }
 
@@ -1187,7 +1471,7 @@
   // slides up) and nothing a reload would lose: no circuit run or Cast sheet, no
   // Create (or its discard sheet), no live LEDs (hasUnsavedWork covers the rest).
   function wallUpdateOk() {
-    if (hasUnsavedWork() || wallCreateOn || preview || wallAsk) return false;
+    if (hasUnsavedWork() || wallCreateOn || preview || wallAsk || wallPage === 'duel' || duelGoing()) return false;
     const sheet = document.getElementById('circuit-cast-modal');
     if (sheet && sheet.classList.contains('show')) return false;
     return wallIdleOn || Date.now() - wallLastTouch >= WALL_UPDATE_IDLE_MS;
@@ -1236,7 +1520,7 @@
     wallCircId = r.circ ?? null;
     wallResumeTop = +r.top || 0;
     wallResumeCTop = +r.ctop || 0;
-    return ['problems', 'circuits', 'ranks', 'app'].includes(r.page) ? r.page : 'problems';
+    return ['problems', 'circuits', 'duel', 'ranks', 'app'].includes(r.page) ? r.page : 'problems';
   }
 
   // ── Start (from app.js's boot) ────────────────────────────────────────────────
@@ -1275,6 +1559,19 @@
     wallEl('wall-mirror').addEventListener('click', wallToggleMirror);
     wallTapList(wallEl('wall-clist'), wallCircPickAndShow);
     wallEl('wall-ccast').addEventListener('click', wallCircStart);
+    // The Duel: a level, the pace, Start; LEFT OFF / RIGHT OFF on pointerdown (a fast,
+    // sure tap from a host watching the wall), Stop, Rematch, New duel.
+    wallEl('wall-duel-levels').addEventListener('click', e => {
+      const b = e.target.closest('.wall-duel-level'); if (b && !b.disabled) wallDuelPick(b.dataset.level);
+    });
+    ['wall-duel-slower', 'wall-duel-faster'].forEach(id =>
+      wallEl(id).addEventListener('click', e => wallDuelStep(+e.currentTarget.dataset.d)));
+    wallEl('wall-duel-start').addEventListener('click', () => wallDuelStart());
+    ['left', 'right'].forEach(side =>
+      wallEl('wall-duel-' + side).addEventListener('pointerdown', e => { e.preventDefault(); wallDuelOff(side); }));
+    wallEl('wall-duel-stop').addEventListener('click', wallDuelStop);
+    wallEl('wall-duel-rematch').addEventListener('click', wallDuelRematch);
+    wallEl('wall-duel-new').addEventListener('click', wallDuelClose);
     wallTapBoard('problems');
     wallTapBoard('circuits');
     wallEl('wall-c-board').addEventListener('click', wallCreateTap);

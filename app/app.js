@@ -383,6 +383,16 @@
   document.getElementById('circuit-menu-edit').addEventListener('click', openCircuitEdit);
   document.getElementById('circuit-menu-delete').addEventListener('click', openCircuitDelete);
   document.getElementById('circuit-menu-info').addEventListener('click', openCircuitInfo);
+  // The Duel (db/52, the super admin): Add to Duel opens the level sheet; Remove takes it out.
+  document.getElementById('circuit-menu-duel').addEventListener('click', openDuelSheet);
+  document.getElementById('circuit-menu-duel-off').addEventListener('click', () => setDuelLevel(null, currentCircuit));
+  document.getElementById('duel-level-opts').addEventListener('click', e => {
+    const b = e.target.closest('.duel-level-opt'); if (b) setDuelLevel(b.dataset.level);
+  });
+  document.getElementById('duel-level-cancel').addEventListener('click', closeDuelSheet);
+  document.getElementById('duel-level-modal').addEventListener('click', e => {
+    if (e.target.id === 'duel-level-modal') closeDuelSheet();
+  });
 
   // Circuit cast sheet (circuits.js): speed, loop, Start; Stop; Close / Go again.
   document.getElementById('cast-sheet-speed').addEventListener('click', e => {
@@ -524,6 +534,7 @@
     'filter-modal': closeFilter, 'create-grade-modal': closeCreateGrade, 'circuit-cast-modal': closeCircuitCast,
     'info-modal': closeInfo, 'compare-modal': closeCompare, 'edit-discard-modal': closeEditDiscard,
     'name-modal': closeNameModal, 'user-rename-modal': closeUserRename, 'user-reset-modal': closeUserReset,
+    'duel-level-modal': closeDuelSheet,
   };
 
   // Escape closes the topmost thing open, one per press (APP-01): an ⋮ menu, else

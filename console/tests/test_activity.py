@@ -68,6 +68,21 @@ class JournalLines(unittest.TestCase):
         self.assertEqual(circuits[3][2], 'night mode')
         self.assertEqual([(v[1], v[2]) for v in views], [('Fake Circuit', True), ('Fake Circuit', False)])
 
+    def test_duel_lines(self):
+        """A duel (contract 11) is listed with the circuits as 'Duel: Name' (pi/listener/duel.py ended_line)."""
+        text = '\n'.join([
+            "2026-12-18T19:10:00.000001+00:00 %s duel ended: 'Fake Duel' left off after 47 moves (141 s), 3 s a move, run d1 [wall, guest]" % H,
+            "2026-12-18T19:12:00.000002+00:00 %s duel ended: 'Fake Duel' time limit after 400 moves (1200 s), 2.5 s a move, run d2" % H,
+            "2026-12-18T23:12:00.000003+00:00 %s duel 'Fake Duel' ignored: night mode [wall, guest]" % H,
+            "2026-12-18T19:11:00.000004+00:00 %s duel received: 'Fake Duel', 3 s a move [wall, guest]" % H,
+        ])
+        casts, circuits, views = probe.parse_activity(text)
+        self.assertEqual(casts, [])
+        self.assertEqual(circuits[0][1:10], ['Duel: Fake Duel', 'left off', 47, 141, 3.0, True, 'd1', 'wall', 'guest'])
+        self.assertEqual(circuits[1][2:6], ['time limit', 400, 1200, 2.5])
+        self.assertEqual(circuits[2][1:3], ['Duel: Fake Duel', 'night mode'])
+        self.assertEqual(len(circuits), 3)
+
     def test_events(self):
         evs = ah.events_from_probe(raw_from(LINES))
         self.assertNotIn('~cast-test-A', [e['name'] for e in evs])

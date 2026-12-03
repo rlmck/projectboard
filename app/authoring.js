@@ -734,15 +734,16 @@
 
   const circuitName = c => String((c && c.name) || '').trim() || '(unnamed)';
   const circuitSeq  = c => (Array.isArray(c && c.hold_sequence) ? c.hold_sequence : []);
-  // A circuit a challenge uses is admins-only (db/31), so its owner loses Delete.
+  // A circuit a challenge uses is admins-only (db/31), so its owner loses Delete. A Duel
+  // route (db/52) is the super admin's alone to edit or delete.
   const canEditCircuit = c =>
-    !!(c && profile && (profile.is_admin
+    !!(c && profile && (!c.duel_level || profile.is_super_admin) && (profile.is_admin
       || (session && c.setter_id === session.user.id && !challengeForCircuit(c.id))));
   // Edit (db/39): as canEditCircuit, and for the owner, only while nobody else has
   // logged a run of it (circuit_has_other_logs; asked in the background, problems.js).
   const canChangeCircuit = c =>
-    !!(c && (isAdmin() || (canEditCircuit(c) && othersUsed('c', c.id) === false)));
+    !!(c && canEditCircuit(c) && (isAdmin() || othersUsed('c', c.id) === false));
   const mayOpenCircuitEdit = c =>
-    !!(c && (isAdmin() || (canEditCircuit(c) && othersUsed('c', c.id) !== true)));
+    !!(c && canEditCircuit(c) && (isAdmin() || othersUsed('c', c.id) !== true));
 
 

@@ -27,13 +27,27 @@ const listenReady = new Promise(resolve => {
       logEl.prepend(tr);
     })
     .on('broadcast', { event: 'cast_circuit' }, msg => { circuitMsgs.push({ t: Date.now(), event: 'cast_circuit', payload: msg.payload || {} }); })
-    .on('broadcast', { event: 'stop' }, msg => { circuitMsgs.push({ t: Date.now(), event: 'stop', payload: msg.payload || {} }); })
+    .on('broadcast', { event: 'stop' }, msg => { circuitMsgs.push({ t: Date.now(), event: 'stop', payload: msg.payload || {} }); logRow('stop', msg.payload); })
+    // The duel (contract 11): listed in the table too, so the wall's Duel page can be driven by hand.
+    .on('broadcast', { event: 'cast_duel' }, msg => { circuitMsgs.push({ t: Date.now(), event: 'cast_duel', payload: msg.payload || {} }); logRow('cast_duel', msg.payload); })
+    .on('broadcast', { event: 'duel_out' }, msg => { circuitMsgs.push({ t: Date.now(), event: 'duel_out', payload: msg.payload || {} }); logRow('duel_out', msg.payload); })
     .subscribe(status => {
       listenState.textContent = status === 'SUBSCRIBED' ? 'listening' : status.toLowerCase().replace(/_/g, ' ');
       listenState.className = 'pill ' + (status === 'SUBSCRIBED' ? 'ok' : 'bad');
       if (status === 'SUBSCRIBED') resolve();
     });
 });
+
+// A row in the log for a message that isn't a problem cast: its event in the name column.
+function logRow(event, payload = {}) {
+  const empty = logEl.querySelector('.empty');
+  if (empty) empty.remove();
+  const tr = document.createElement('tr');
+  tr.className = 'fresh';
+  [new Date().toLocaleTimeString(), `${event}: ${payload.circuit_name ?? payload.side ?? payload.run ?? ''}`, '', JSON.stringify(payload)]
+    .forEach(v => { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); });
+  logEl.prepend(tr);
+}
 
 // ── 2. Automated checks ──────────────────────────────────────────────────────
 const resultsEl = document.getElementById('results');

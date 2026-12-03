@@ -358,7 +358,44 @@ Since 8 Nov 2026 one **Edit** (the phone only; not the wall screen) changes a pr
 
 Names stay clean (no grade), trimmed, 1–60 characters, unique ignoring case in the app (the database's UNIQUE is exact, and a clash there is refused as `23505` too).
 
+## 11. The Duel: `cast_duel` and `duel_out` (built 3 Dec 2026)
+
+Two climbers race at once, one on each half of the board, on the same route mirrored, in lockstep, until someone comes off; a host at the wall screen taps the faller's side and the other climber wins. Built for the Christmas social (18 Dec 2026). Nothing is saved: no names, no scores.
+
+**The routes** are ordinary circuits the super admin has put in the Duel at a level (`circuits.duel_level`: `easy` / `medium` / `hard`, one circuit a level; db/52, `admin_set_duel_level`, the phone's circuit ⋮ menu → Add to Duel). The database refuses a duel route that doesn't loop (`duel_loops`) or that has any hold that isn't a **left-side hand hold** (`duel_side: <label> is on the right half | on the centre line | a foothold | …`). Sides come from the `holds` table, never from `holdN` numbers: the **centre line** = the hand holds whose `mirror` is themselves (10 live); **left** = a hand hold whose `x` is less than its mirror partner's (89); **right** = greater (89). Only the wall screen sends these two events (`app/wall.js`, the Duel page; never the phone app).
+
+### 11.1 `cast_duel`
+```javascript
+{ circuit_name: 'Xmas Easy', interval: 3, run: '1328e4db484acd88', source: 'wall', signed_in: false }
+```
+- `circuit_name`: the circuit, looked up by name on arrival as `cast_circuit` (§8.1, §10). Its stored `hold_sequence` (natural order), `start_count`; it always loops.
+- `interval`: seconds a move, 1–10 (the wall offers 1–10 in 0.5 s steps, 3 by default). Out of range → ignored and logged, as `cast_circuit`.
+- `run`: **required** (1–64 characters): the duel's token; `duel_out` and `stop` name it.
+- `source`, `signed_in`: the Activity log only (§3).
+
+### 11.2 What the Pi shows (`pi/listener/duel.py`, the renderer's `duel` state)
+- **Left half** = the sequence as stored; **right half** = each hold mirrored through `holds.mirror` (the live table, re-read as §6.4). Both are a `circuit.Run` with laps 0 (endless), on **one clock**: the same countdown (5 s, 5-4-3-2-1 then GO, as §8.3), the same look ("map and next hold", starts green, the wrap move from the last hold back to the first), so the halves move in lockstep, a move every `interval` s. `circuit.py` is unchanged.
+- **The divider:** the centre-line holds lit white at `DUEL_DIVIDER_LEVEL` (0.1–1.0, default 0.5) for the whole duel, through `BRIGHTNESS` and `POWER_BUDGET_MA` like everything else.
+- **On `duel_out`:** the loser's half blinks red 3 times then goes dark, the winner's half blinks green 3 times; `both` (a draw) blinks both halves amber. Then it fades to the idle pattern (~4 s in all).
+- **Ends only by** `duel_out`, its own `stop` (§11.4), night, or `DUEL_MAX_S` (default 1200 s = 20 min; the Pi's `config.env`, PB Console → Config → Duel). **While a duel runs (up to its result) the listener ignores `cast_problem`, `cast_circuit`, `show_circuit` and `preview_holds`**, logging each as `… ignored: duel running` (a live preview once per session, not each message), and a second `cast_duel` too. Once the result is showing, a cast or a new `cast_duel` (Rematch) takes over at once.
+- A `cast_duel` at night wakes the board like any cast (§5, `CAST_WAKE_MIN`). Unknown circuit → logged, board left as it is.
+- **Log lines** (PB Console's Activity reads them): `duel started 'Name': N holds a side, 3 s a move, run <token>` and `duel ended: 'Name' left off after 47 moves (141 s), 3 s a move, run <token>`, where the how is `left off` / `right off` / `both off` / `stopped` / `night` / `time limit`.
+
+### 11.3 `duel_out`
+```javascript
+{ run: '1328e4db484acd88', side: 'left', source: 'wall', signed_in: false }   // side: 'left' | 'right' | 'both'
+```
+`side` is the half whose climber came off (`both`: a draw). Only the duel with that `run` ends; any other is logged and ignored. The move count the Pi logs is taken when it arrives; the screen rules a tap at the end of its beat (both sides within one beat is a draw, so a single tap waits for the beat to end), so the Pi's count can be one more than the screen's.
+
+### 11.4 `stop` in a duel
+A `stop` whose `run` is the duel's ends it (`stopped`) and the board goes back to idle. **A `stop` with no `run`, or another run's, does not end a duel** (logged: `ignored, duel running`), so a phone stopping its own circuit can't end the race.
+
+### 11.5 The wall screen (`app/wall.js`)
+Setup (level, pace, a preview of both halves with the white divider, Start) → `cast_duel` through the wall's one queue (`boardSend`), behind the geofence like every wall cast → the countdown on screen from when Realtime took it (+`CAST_LAG_MS`) → the run (the move counter, LEFT OFF / RIGHT OFF, Stop) → the result (Rematch: a new `cast_duel`, same route and pace, new `run`; New duel). If `duel_out` fails to send, the screen sends the run's `stop` instead. The screen also ends a duel at 1200 s ("Time's up", with its `stop`). Nothing navigates away while the Duel page is up (no idle slides, no 20-minute idle, no app update). As everywhere, `httpSend` resolving means Realtime took it, not that the board lit.
+
 ## Change history
+
+- **2026-12-03, Claude Code (the Duel):** §11. New events `cast_duel` (`circuit_name`, `interval` 1–10, `run` required, `source`, `signed_in`) and `duel_out` (`run`, `side` left/right/both); `stop` with the duel's `run` ends it, a `stop` with no `run` doesn't. While a duel runs the listener ignores `cast_problem`, `cast_circuit`, `show_circuit` and `preview_holds` (logged). New Pi config keys `DUEL_MAX_S`, `DUEL_DIVIDER_LEVEL`. db/52 (`circuits.duel_level`, `admin_set_duel_level`).
 
 - **2026-11-30, Claude Code:** §4: after a problem cast Realtime accepted, the app counts it (`count_cast`, db/50) for the Most cast sort. No change to the channel, event or payload.
 - **2026-11-16, Claude Code (cast wakes the board):** §5. A problem cast, circuit cast or circuit view at night wakes the board for `CAST_WAKE_MIN` minutes (30; the listener writes `/var/lib/projectboard/cache/cast-wake-until`, which `mode.py` reads like the stay-on override, so the screen comes on too), and each one while woken extends it. Previews still don't wake it. No events, fields or payloads changed.

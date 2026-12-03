@@ -271,6 +271,18 @@
   --wall-search-clear-font: 24px;
   --wall-clear-pad-x: 18px;  /* the row's Clear pill on the wall */
   --lights-dot: 8px;  /* the "lit on the board" dot by the create board */
+  --wall-duel-setup-w: 470px;  /* the Duel page's panel beside the board preview */
+  --wall-duel-level-h: 84px;  /* a level button (Easy / Medium / Hard) */
+  --wall-duel-start-h: 84px;  /* Start, Rematch and New duel */
+  --wall-duel-count: 360px;  /* the 5-4-3-2-1-GO over the whole screen */
+  --wall-duel-moves: 220px;  /* the move counter in a duel */
+  --wall-duel-mid-w: 400px;  /* the counter's column between LEFT OFF and RIGHT OFF */
+  --wall-duel-out-font: 72px;  /* LEFT OFF / RIGHT OFF */
+  --wall-duel-out-line: 4px;
+  --wall-duel-winner: 128px;  /* LEFT WINS / RIGHT WINS */
+  --wall-duel-actions-w: 680px;
+  --divider: #fff;  /* the duel's centre line on the board preview (the Pi lights it white) */
+  --divider-a25: rgba(255,255,255,0.25);
   --qr-dark: #000;  /* QR modules: black on white, or phone cameras struggle */
   --qr-light: #fff;
 }
